@@ -403,29 +403,29 @@ void encodeBuf(byte* from, byte* to, uint32 encoding, uint32 size, uint32 &compr
 }
 
 
-void dumpFirmwareInfo(DcsHeader* header, char* buf) {
+void dumpFirmwareInfo(DcsHeader* header, char* buf, size_t bufSize) {
 	char temp[16];
 
-	buf += sprintf(buf, "\nFile name: %s\n", header->fileName);
-	buf += sprintf(buf, "Version:   %s\n", header->version);
-	buf += sprintf(buf, "Date:      %s\n", header->date);
-	buf += sprintf(buf, "Time:      %s\n\n\n", header->time);
+	buf += snprintf(buf, bufSize, "\nFile name: %s\n", header->fileName);
+	buf += snprintf(buf, bufSize, "Version:   %s\n", header->version);
+	buf += snprintf(buf, bufSize, "Date:      %s\n", header->date);
+	buf += snprintf(buf, bufSize, "Time:      %s\n\n\n", header->time);
 
-	buf += sprintf(buf, "----------------------------------\n");
-	buf += sprintf(buf, "Header size:     %X\n", fromBigEndian(header->headerSize));
-	buf += sprintf(buf, "Header checksum: %X\n", fromBigEndian(header->headerChecksum));
-	buf += sprintf(buf, "File size:       %X\n", fromBigEndian(header->fileSize));
-	buf += sprintf(buf, "File time:       %X\n", fromBigEndian(header->fileTime));
-	buf += sprintf(buf, "----------------------------------\n\n\n");
+	buf += snprintf(buf, bufSize, "----------------------------------\n");
+	buf += snprintf(buf, bufSize, "Header size:     %X\n", fromBigEndian(header->headerSize));
+	buf += snprintf(buf, bufSize, "Header checksum: %X\n", fromBigEndian(header->headerChecksum));
+	buf += snprintf(buf, bufSize, "File size:       %X\n", fromBigEndian(header->fileSize));
+	buf += snprintf(buf, bufSize, "File time:       %X\n", fromBigEndian(header->fileTime));
+	buf += snprintf(buf, bufSize, "----------------------------------\n\n\n");
 
-	buf += sprintf(buf, "-------------------------------------------------------------------------------\n");
-	buf += sprintf(buf, "Segment              Physical               FW File\n");
-	buf += sprintf(buf, "N  Name              Address      Size      Offset      Size  Checksum Enc.Type\n");
-	buf += sprintf(buf, "-------------------------------------------------------------------------------\n");
+	buf += snprintf(buf, bufSize, "-------------------------------------------------------------------------------\n");
+	buf += snprintf(buf, bufSize, "Segment              Physical               FW File\n");
+	buf += snprintf(buf, bufSize, "N  Name              Address      Size      Offset      Size  Checksum Enc.Type\n");
+	buf += snprintf(buf, bufSize, "-------------------------------------------------------------------------------\n");
 
 	for (uint32 i = 0; i < fromBigEndian(header->segmentCount); i++) {
 		decodeSegmentName((byte*)header->segment[i].name, (byte*)temp);
-		buf += sprintf(buf, "%2d %-16s %8X  %8X    %8X  %8X  %8X %2d\n",
+		buf += snprintf(buf, bufSize, "%2d %-16s %8X  %8X    %8X  %8X  %8X %2d\n",
 		        i,
 		        temp,
 		        fromBigEndian(header->segment[i].physAddress),

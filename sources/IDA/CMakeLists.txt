@@ -1,9 +1,8 @@
-cmake_minimum_required(VERSION 3.17)
+cmake_minimum_required(VERSION 3.25)
 
-project(DCS_IDA)
+project(DCS_IDA LANGUAGES CXX)
 
-# If building the patched version of TMS320C6 CPU module is required, uncomment this
-#set(BUILD_TMS320C6 TRUE)
+option(BUILD_TMS320C6 "Build the patched TMS320C6 processor module" OFF)
 
 # Search path for cmake modules
 list(APPEND CMAKE_MODULE_PATH "${PROJECT_SOURCE_DIR}/cmake")
@@ -15,27 +14,15 @@ endif()
 
 set(CMAKE_INCLUDE_CURRENT_DIR ON)
 set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
 
-# static linking for MSVC
-if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
-    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
-endif()
-
-# By default build 32 bit address space version of plugins
-# these will work with hexrays PPC decompiler
-set(IDA_EA64 OFF
-    CACHE BOOL "Whether addresses are 64-bit (sizeof(ea_t)==8)" FORCE)
-
-# IDA SDK module
-find_package(IDA 7.0 REQUIRED)
-if (${IDA_FOUND})
-    message("Found IDA SDK " ${IDA_VERSION})
-else()
-    message("Couldn't find IDA SDK")
-endif()
+# IDA 9.x uses 64-bit database addresses, including for 32-bit firmware.
+set(IDA_EA64 ON CACHE BOOL "Use IDA's 64-bit address ABI" FORCE)
+find_package(IDA 9.5 EXACT REQUIRED)
 
 # Add common include
-include_directories(common DSP/coff)
+include_directories(include common DSP/coff)
 
 # BIN loader
 add_ida_module(dcs-bin LOADER SOURCES
@@ -90,8 +77,11 @@ add_executable(dump_coff
     DSP/coff/dump_coff.cpp
 )
 
-# install built plugins to bin directory
-set(CMAKE_INSTALL_PREFIX ${PROJECT_SOURCE_DIR}/bin/${CMAKE_SYSTEM_NAME})
+# Stage IDA 9.5 builds separately from the checked-in IDA 7.x binaries.
+if(CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT)
+    set(CMAKE_INSTALL_PREFIX "${PROJECT_SOURCE_DIR}/bin/IDA-9.5/${CMAKE_SYSTEM_NAME}"
+        CACHE PATH "Installation directory" FORCE)
+endif()
 if(WIN32)
     install(TARGETS dcs-bin dcs-dsp
             RUNTIME
@@ -119,3 +109,10 @@ endif()
 install(TARGETS dump_coff
         DESTINATION .
 )
+
+# Requires a matching licensed IDA installation at runtime, via the OS library
+# search path. IDAUSR should point at this build's ida/ module directory.
+option(BUILD_IDA_SMOKE_TESTS "Build the headless IDA integration check" OFF)
+if(BUILD_IDA_SMOKE_TESTS)
+    ida_add_idalib(ida-smoke TYPE EXECUTABLE SOURCES tests/ida_smoke.cpp)
+endif()

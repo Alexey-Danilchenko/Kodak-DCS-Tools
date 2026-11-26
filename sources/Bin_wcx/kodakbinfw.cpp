@@ -313,7 +313,9 @@ dll_export int __stdcall OpenArchive(struct tOpenArchiveData* archiveData)
 
     std::strcpy(archiveList[arcHandle].ArchiveName, archiveData->ArcName);
     archiveList[arcHandle].segmentCount = -2;
-    dumpFirmwareInfo(&(archiveList[arcHandle].header), archiveList[arcHandle].archInfo);
+    dumpFirmwareInfo(&(archiveList[arcHandle].header),
+                     archiveList[arcHandle].archInfo,
+                     sizeof(archiveList[arcHandle].archInfo));
 
     return arcHandle;  /* returns pseudohandle */
 }

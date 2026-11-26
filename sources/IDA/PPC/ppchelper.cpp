@@ -14,6 +14,7 @@
 #include <loader.hpp>
 #include <kernwin.hpp>
 #include <frame.hpp>
+#include <typeinf.hpp>
 
 #include <allins.hpp>
 
@@ -50,10 +51,10 @@ int PPCHelper_ConvertFunction(func_t* pFunc)
         decode_insn(&cmd, ea);
 
         // fix mnemonic for "bl"
-        if (cmd.itype == 13 && (cmd.auxpref & 8))
+        if (cmd.itype == PPC_b && (cmd.auxpref & 8))
             mnem = "bl";
         // fix mnemonic for "blr"
-        else if (cmd.itype == 320 && cmd.auxpref == 0x500)
+        else if (cmd.itype == PPC_balways && cmd.auxpref == 0x500)
             mnem = "blr";
 
 
@@ -61,6 +62,7 @@ int PPCHelper_ConvertFunction(func_t* pFunc)
         if ((mnem == "stdu" || mnem == "std") &&
             cmd.Op1.type == o_reg &&
             cmd.Op2.type == o_displ &&
+            cmd.Op1.reg < MAX_REGS &&
             !is_reg_saved[cmd.Op1.reg] &&
             cmd.Op2.reg == 1) // 1 == "sp"
         {
@@ -73,7 +75,7 @@ int PPCHelper_ConvertFunction(func_t* pFunc)
                 qsnprintf(name, sizeof(name), "save_sp");
             else
                 qsnprintf(name, sizeof(name), "save_r%d", src_reg);
-            define_stkvar(pFunc, name, offset, 0, NULL, 0);
+            define_stkvar_ea(start, name, sval_t(int32(offset)), tinfo_t(BTF_UINT64));
             is_reg_saved[cmd.Op1.reg] = true;
             //msg("%08X : stdu %%r%d, %d(%%r%d)\n", (unsigned int)ea, src_reg, offset, dst_reg);
         }
@@ -82,6 +84,7 @@ int PPCHelper_ConvertFunction(func_t* pFunc)
         else if (mnem == "mr" &&
                  cmd.Op1.type == o_reg &&
                  cmd.Op2.type == o_reg &&
+                 cmd.Op2.reg < MAX_REGS &&
                  !is_arg_saved[cmd.Op2.reg] &&
                  cmd.Op2.reg >= 3)    // args begin at r3
         {
@@ -104,7 +107,6 @@ int PPCHelper_ConvertFunction(func_t* pFunc)
     }
 
     // process function from start to end
-    msg("processing end to start (%08X to %08X)  -  %d\n", (unsigned int)end, (unsigned int)start, PPC_balways);
     bool is_in_return_point = false;
     for (ea_t ea=end-4; ea>start; ea-=4)
     {
@@ -121,10 +123,10 @@ int PPCHelper_ConvertFunction(func_t* pFunc)
         decode_insn(&cmd, ea);
 
         // fix mnemonic for "bl"
-        if (cmd.itype == 13 && (cmd.auxpref & 8))
+        if (cmd.itype == PPC_b && (cmd.auxpref & 8))
             mnem = "bl";
         // fix mnemonic for "blr"
-        else if (cmd.itype == 320 && cmd.auxpref == 0x500)
+        else if (cmd.itype == PPC_balways && cmd.auxpref == 0x500)
         {
             mnem = "blr";
             is_in_return_point = true;
@@ -152,63 +154,17 @@ int PPCHelper_ConvertFunction(func_t* pFunc)
 
 
 
-/***************************************************************************************************
-*
-*    FUNCTION        PluginStartup
-*
-*    DESCRIPTION        Determines whether this plugin will work with the current database.
-*
-*                    IDA will call this function only once. If this function returns PLUGIN_SKIP,
-*                    IDA will never load it again. If it returns PLUGIN_OK, IDA will unload the plugin
-*                    but remember that the plugin agreed to work with the database. The plugin will
-*                    be loaded again if the user invokes it by pressing the hotkey or selecting it
-*                    from the menu. After the second load, the plugin will stay in memory.
-*
-***************************************************************************************************/
-
-#if IDA_SDK_VERSION<750
-int idaapi PluginStartup(void)
-#else
-plugmod_t* idaapi PluginStartup(void)
-#endif
+struct ppchelper_plugin_t : public plugmod_t
 {
-    // PPC Helper only works with PPC code :)
-    if ( ph.id != PLFM_PPC)
-        return PLUGIN_SKIP;
+    bool idaapi run(size_t param) override;
+};
 
-    // if PPC then this plugin is OK to use
-    return PLUGIN_OK;
+plugmod_t *idaapi PluginStartup()
+{
+    return PH.id == PLFM_PPC ? new ppchelper_plugin_t : nullptr;
 }
 
-
-
-/***************************************************************************************************
-*
-*    FUNCTION        PluginShutdown
-*
-*    DESCRIPTION        IDA will call this function when the user asks to exit. This function is *not*
-*                    called in the case of emergency exits.
-*
-***************************************************************************************************/
-
-void idaapi PluginShutdown(void)
-{
-    // any cleanup code that needs to be done on exit goes here
-}
-
-
-
-/***************************************************************************************************
-*
-*    FUNCTION        PluginMain
-*
-*    DESCRIPTION        This is the main function of plugin.
-*                    Param is an input arguement specified in plugins.cfg file.
-*                   (The default is zero.)
-*
-***************************************************************************************************/
-
-bool idaapi PluginMain(size_t param)
+bool idaapi ppchelper_plugin_t::run(size_t param)
 {
     if (param == 0)
     {
@@ -227,7 +183,7 @@ bool idaapi PluginMain(size_t param)
 
         // get address of first function
         func_t* p_func;
-        ea_t ea = inf.min_ea;
+        ea_t ea = inf_get_min_ea();
         p_func = get_func(ea);
         if (!p_func)
             p_func = get_next_func(ea);
@@ -235,11 +191,12 @@ bool idaapi PluginMain(size_t param)
         // process all function
         while( p_func)
         {
-            // process function
+            // Analysis can invalidate the func_t pointer. Keep the address.
+            ea_t start = p_func->start_ea;
             PPCHelper_ConvertFunction(p_func);
 
             // get next function
-            p_func = get_next_func(p_func->start_ea);
+            p_func = get_next_func(start);
         }
     }
     else
@@ -275,12 +232,12 @@ idaman plugin_t PLUGIN =
 {
     // values
     IDP_INTERFACE_VERSION,
-    0,                        // plugin flags
+    PLUGIN_MULTI | PLUGIN_MOD, // plugin flags
 
     // functions
     PluginStartup,            // initialize
-    PluginShutdown,           // terminate. this pointer may be NULL.
-    PluginMain,               // invoke plugin
+    nullptr,           // terminate. this pointer may be NULL.
+    nullptr,               // invoke plugin
 
     // strings
     (char*)G_PLUGIN_COMMENT,  // long comment about the plugin (may appear on status line or as a hint)

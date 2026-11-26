@@ -61,12 +61,29 @@ static const char *const RegNames[] =
   "CS", "DS"
 };
 
-netnode tnode;
+static int data_id;
+
+struct tms6_procmod_t : public procmod_t
+{
+  netnode node;
+  uint32 bss_base = 0;
+  ssize_t idaapi on_event(ssize_t msgid, va_list va) override;
+};
+
+netnode &get_tms_node()
+{
+  return GET_MODULE_DATA(tms6_procmod_t)->node;
+}
+
+uint32 &get_tms_bss_base()
+{
+  return GET_MODULE_DATA(tms6_procmod_t)->bss_base;
+}
 
 //--------------------------------------------------------------------------
 static bool idaapi skip_12(nodeidx_t n)
 {
-  nodeidx_t ndx = tnode.altval(n);
+  nodeidx_t ndx = get_tms_node().altval(n);
   return ndx == 1 || ndx == 2;
 }
 
@@ -78,6 +95,7 @@ static ssize_t idaapi idb_callback(void *, int code, va_list va)
     case idb_event::segm_moved: // A segment is moved
                                 // Fix processor dependent address sensitive information
       {
+        get_tms_bss_base() = 0;
         ea_t from           = va_arg(va, ea_t);
         ea_t to             = va_arg(va, ea_t);
         asize_t size        = va_arg(va, asize_t);
@@ -86,8 +104,8 @@ static ssize_t idaapi idb_callback(void *, int code, va_list va)
         {
           nodeidx_t ndx1 = ea2node(from);
           nodeidx_t ndx2 = ea2node(to);
-          tnode.altshift(ndx1, ndx2, size);
-          tnode.altadjust(ndx1, ndx2, size, skip_12);
+          get_tms_node().altshift(ndx1, ndx2, size);
+          get_tms_node().altadjust(ndx1, ndx2, size, skip_12);
         }
       }
       break;
@@ -97,22 +115,30 @@ static ssize_t idaapi idb_callback(void *, int code, va_list va)
 
 //--------------------------------------------------------------------------
 // Various messages:
-static ssize_t idaapi notify(void *, int msgid, va_list va)
+static ssize_t idaapi notify(void *, int msgid, va_list)
+{
+  if (msgid == processor_t::ev_get_procmod)
+    return size_t(SET_MODULE_DATA(tms6_procmod_t));
+  return 0;
+}
+
+ssize_t idaapi tms6_procmod_t::on_event(ssize_t msgid, va_list va)
 {
   int code = 0;
   switch ( msgid )
   {
     case processor_t::ev_init:
-      hook_to_notification_point(HT_IDB, idb_callback);
+      hook_to_notification_point(HT_IDB, idb_callback, this);
       break;
 
     case processor_t::ev_term:
-      unhook_from_notification_point(HT_IDB, idb_callback);
+      unhook_from_notification_point(HT_IDB, idb_callback, this);
+      clr_module_data(data_id);
       break;
 
     case processor_t::ev_newfile:
     case processor_t::ev_oldfile:
-      tnode.create("$ tms node");
+      get_tms_node().create("$ tms node");
       break;
 
     case processor_t::ev_out_header:
@@ -129,18 +155,20 @@ static ssize_t idaapi notify(void *, int msgid, va_list va)
         return 1;
       }
 
-    case processor_t::ev_out_segstart:
+    case processor_t::ev_out_segment_start:
       {
         outctx_t *ctx = va_arg(va, outctx_t *);
-        segment_t *seg = va_arg(va, segment_t *);
+        ea_t start = va_arg(va, ea_t);
+        segment_t *seg = getseg(start);
         segstart(*ctx, seg);
         return 1;
       }
 
-    case processor_t::ev_out_segend:
+    case processor_t::ev_out_segment_end:
       {
         outctx_t *ctx = va_arg(va, outctx_t *);
-        segment_t *seg = va_arg(va, segment_t *);
+        ea_t start = va_arg(va, ea_t);
+        segment_t *seg = getseg(start);
         segend(*ctx, seg);
         return 1;
       }

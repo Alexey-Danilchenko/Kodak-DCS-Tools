@@ -1,6 +1,10 @@
 # Reversing tools and plugins for [IDA disassembler](https://www.hex-rays.com/products/ida/index.shtml)
 
-All the plugins have been updated to work with IDA versions 7.x and will no longer work with older versions of IDA.
+These sources target **IDA 9.5** and its C++17 SDK. The two firmware loaders,
+three plugins, and optional patched TMS320C6 processor module use the 64-bit
+IDA database ABI, while the loaded firmware segments remain 32-bit.
+The binaries in the existing `bin/Darwin` and `bin/Windows` directories are
+legacy IDA 7.x builds; rebuild for IDA 9.5 using the instructions below.
 
 Firmwares for ProBacks and last generation of Kodak SLRs also contain DSP code for co-processor (Texas Instruments TMS320C6xxx series DSP). This is separate firmware and is stored in a TI specific COFF file.
 
@@ -14,24 +18,70 @@ The list of all the tools:
 * [DSP processor](DSP/processor) - patch to IDA SDK tms320c6 module to improve parsing the code as well as detect references and jumps done via MVK/MVKH pairs that IDA original plugin does not do. It is not perfect so above offset fnder plugin helps to plug the missed gaps. IDA's tms320C6 processor module got better in versions 7.x but still missing a few bits - no ADDKPC support for delayed slots, no offset calculation for MVK/MVKH pairs loading function name or referencing data, improper delay calculation leading sometimes to "detecting" function end way too early.
 
 ## Building from sources
-The build system has been ported to CMake so it should be easier to build. The only dependency here is on IDA SDK appropriate for your version of IDA (>=7.0). Once it is installed the build procedure is pretty standard for CMake project.
 
-Set environment variable CMAKE_PREFIX_PATH to point to IDA SDK.
+Requirements: CMake 3.25 or later, a C++17 compiler, and the IDA 9.5 SDK.
+`IDA_ROOT_DIR` accepts either an SDK Git checkout (containing `src/include`)
+or an extracted SDK (containing `include`). `CMAKE_PREFIX_PATH` and `IDASDK`
+can also be used to locate it.
 
-In the project directory run the following in command line:
-```
-mkdir build
-cd build
-cmake ..
-cmake --build .
-cmake --install .
-```
-For MS Visual Studio/C++ the last build step is slightly different as it needs to specify the config type:
-```
-cmake --build --config Release .
-cmake --install .
+```sh
+cmake -S . -B build-9.5 -DIDA_ROOT_DIR="$HOME/Development/ida-sdk-9.5"
+cmake --build build-9.5 --config Release --parallel
+cmake --install build-9.5 --config Release
 ```
 
-After the build succeeded the complete set of plugins/executable untilities will be in bin/<platform name> directory. All IDA modules will be in respective dubdirectories as they are in IDA binary directory ready to be copied there. For MS VC++ the runtime redistributable may be needed on target platform (downloadable from Microsoft).
+On this Mac, CMake is available at `/Applications/CMake.app/Contents/bin/cmake`
+if it is not on `PATH`.
 
-Alternatively all can be build with CMake tools in VS.Code by opening this folder as a project (and setting up CMAKE_PREFIX_PATH as above).
+To include the patched DSP processor module, add `-DBUILD_TMS320C6=ON` to the
+configure command. Its sources are already included; no SDK patching is needed.
+See [the processor notes](DSP/processor/README.md).
+
+The default macOS build uses the host architecture. To build for both Apple
+Silicon and Intel, add `-DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"` using a separate
+build directory. Windows builds require MSVC 2022 or later, and Linux builds
+require GCC or Clang. Match the module architecture to the IDA application.
+
+Build outputs are under `build-9.5/ida/{loaders,plugins,procs}`. Installation
+stages the modules and `dump_coff` under `bin/IDA-9.5/<platform>` (for example,
+`bin/IDA-9.5/Darwin`). Override this with `cmake --install ... --prefix <directory>`.
+IDA 9.5 module names have no `64` suffix.
+
+Copy the `loaders`, `plugins`, and optionally `procs` contents into the matching
+folders in your IDA user directory, or set `IDAUSR` to the staged directory.
+On macOS/Linux the default user directory is `~/.idapro`; on Windows it is
+`%APPDATA%/Hex-Rays/IDA Pro`. The optional processor replaces the built-in
+TMS320C6 module for that user profile. Merge the entries from [plugins.cfg](plugins.cfg)
+into your plugin configuration to enable the additional execution modes.
+
+## Runtime validation
+
+An optional native integration check uses a matching licensed IDA 9.5
+installation and temporary firmware copies. It checks the custom loader,
+firmware segments, enum values and widths, fixed structure offsets and comments,
+32-bit pointer arrays, unions, autoanalysis, plugin execution, and reopening
+a second database in the same process.
+
+```sh
+cmake -S . -B build-9.5 -DBUILD_IDA_SMOKE_TESTS=ON -DBUILD_TMS320C6=ON \
+  -DIDA_ROOT_DIR="$HOME/Development/ida-sdk-9.5"
+cmake --build build-9.5 --config Release --parallel
+```
+
+The executable is `build-9.5/ida/ida-smoke` (`.exe` on Windows). It takes a
+**temporary copy** of an input file and a loader mode (`bin` or `dsp`). It
+recreates the database beside the input and the DSP loader writes an extracted
+header there. Do not pass an existing working database or an original firmware
+file to this test.
+
+On macOS, point `DYLD_LIBRARY_PATH` and `IDADIR` at the IDA installation's
+`Contents/MacOS` directory, and point `IDAUSR` at the build's `ida` directory.
+The test profile must have an accepted IDA license; an existing `ida.reg` from
+your user profile can be copied into it. Use a runtime profile without unrelated
+plugins when isolating integration failures. On Linux use `LD_LIBRARY_PATH`;
+on Windows put the IDA installation directory on `PATH`.
+
+Validation performed on macOS Apple Silicon with IDA 9.5: ProBack 3.2.9
+`PROBACK.BIN`, SLR DSP `dcs8xx.cof`, both loaders, all three plugins, the patched
+DSP processor, and the local-type checks. Windows and Linux runtime validation
+has not been performed.

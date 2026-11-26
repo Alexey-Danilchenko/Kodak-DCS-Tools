@@ -18,7 +18,7 @@
 // layout may change
 class out_tms320c6_t : public outctx_t
 {
-  out_tms320c6_t(void) : outctx_t(BADADDR) {} // not used
+  out_tms320c6_t() = delete;
 public:
   bool out_operand(const op_t &x);
   void out_insn(void);
@@ -374,29 +374,29 @@ void out_tms320c6_t::out_insn(void)
 
   out_immchar_cmts();
 
-  int indent = inf.indent - 8;  // reserve space for conditions
+  int indent = inf_get_indent() - 8;  // reserve space for conditions
   if ( indent <= 1 )            // too little space?
     indent = 2;                 // pass -2, which means one space
-                                // (-1 would mean 'use inf.indent')
+                                // (-1 would mean 'use inf_get_indent()')
   flush_outbuf(-indent);        // negative value means 'print opcodes here'
 
   if ( (insn.cflags & aux_para) == 0 )
   {
-    nodeidx_t ndx = tnode.altval_ea(ea);
+    nodeidx_t ndx = get_tms_node().altval_ea(ea);
     switch ( ndx )
     {
       case 1:
-        gen_printf(inf.indent, COLSTR("; BRANCH OCCURS", SCOLOR_AUTOCMT));
+        gen_printf(inf_get_indent(), COLSTR("; BRANCH OCCURS", SCOLOR_AUTOCMT));
         break;
       case 2:
-        gen_printf(inf.indent, COLSTR("; CALL OCCURS", SCOLOR_AUTOCMT));
+        gen_printf(inf_get_indent(), COLSTR("; CALL OCCURS", SCOLOR_AUTOCMT));
         break;
       default:
         if ( ndx != 0 )
         {
           ea_t target = node2ea(ndx);
           qstring nbuf = get_colored_name(target & ~1);
-          gen_printf(inf.indent,
+          gen_printf(inf_get_indent(),
                      COLSTR("; %s %s OCCURS", SCOLOR_AUTOCMT),
                      (target & 1) ? "BRANCH" : "CALL",
                      nbuf.c_str());
@@ -420,12 +420,12 @@ void idaapi segstart(outctx_t &ctx, segment_t *seg)
     return;
   if ( sname == ".text" || sname == ".data" )
   {
-    ctx.gen_printf(inf.indent, COLSTR("%s", SCOLOR_ASMDIR), sname.c_str());
+    ctx.gen_printf(inf_get_indent(), COLSTR("%s", SCOLOR_ASMDIR), sname.c_str());
   }
   else
   {
     validate_name(&sname, VNT_IDENT);
-    ctx.gen_printf(inf.indent, COLSTR(".sect \"%s\"", SCOLOR_ASMDIR), sname.c_str());
+    ctx.gen_printf(inf_get_indent(), COLSTR(".sect \"%s\"", SCOLOR_ASMDIR), sname.c_str());
   }
 }
 
@@ -438,34 +438,29 @@ void idaapi segend(outctx_t &, segment_t *)
 void idaapi header(outctx_t &ctx)
 {
   ctx.gen_header(GH_PRINT_ALL);
-#if IDA_SDK_VERSION<730
-  ctx.gen_cmt_line("Processor       : %8.8s", inf.procname);
-  ctx.gen_cmt_line("Target assembler: %s", ash.name);
-  ctx.gen_cmt_line("Byte sex        : %s", inf.is_be() ? "Big endian" : "Little endian");
-#else
-  ctx.gen_cmt_line("Processor       : %8.8s", inf.procname);
-  ctx.gen_cmt_line("Target assembler: %s", ash.name);
+  qstring procname = inf_get_procname();
+  ctx.gen_cmt_line("Processor       : %s", procname.c_str());
+  ctx.gen_cmt_line("Target assembler: %s", get_ash()->name);
   ctx.gen_cmt_line("Byte sex        : %s", inf_is_be() ? "Big endian" : "Little endian");
-#endif
   ctx.gen_cmt_line("  DP = B14");
   ctx.gen_cmt_line("  SP = B15");
-  if ( ash.header != NULL )
-    for ( const char * const*ptr=ash.header; *ptr != NULL; ptr++ )
+  if ( get_ash()->header != NULL )
+    for ( const char * const*ptr=get_ash()->header; *ptr != NULL; ptr++ )
       ctx.gen_printf(0,COLSTR("%s",SCOLOR_ASMDIR),*ptr);
 }
 
 //--------------------------------------------------------------------------
 void idaapi footer(outctx_t &ctx)
 {
-  qstring nbuf = get_colored_name(inf.start_ea);
+  qstring nbuf = get_colored_name(inf_get_start_ea());
   const char *name = nbuf.c_str();
-  const char *end = ash.end;
+  const char *end = get_ash()->end;
   if ( end == NULL )
-    ctx.gen_printf(inf.indent, COLSTR("%s end %s", SCOLOR_AUTOCMT), ash.cmnt, name);
+    ctx.gen_printf(inf_get_indent(), COLSTR("%s end %s", SCOLOR_AUTOCMT), get_ash()->cmnt, name);
   else
-    ctx.gen_printf(inf.indent, COLSTR("%s", SCOLOR_ASMDIR)
+    ctx.gen_printf(inf_get_indent(), COLSTR("%s", SCOLOR_ASMDIR)
                    " "
-                   COLSTR("%s %s", SCOLOR_AUTOCMT), ash.end, ash.cmnt, name);
+                   COLSTR("%s %s", SCOLOR_AUTOCMT), get_ash()->end, get_ash()->cmnt, name);
 }
 
 //--------------------------------------------------------------------------
@@ -509,7 +504,7 @@ bool idaapi outspec(outctx_t &ctx, uchar stype)
   switch ( stype )
   {
     case SEG_XTRN:
-      return ctx.gen_printf(-1, COLSTR("%s %s", SCOLOR_ASMDIR), ash.a_extrn,name);
+      return ctx.gen_printf(-1, COLSTR("%s %s", SCOLOR_ASMDIR), get_ash()->a_extrn,name);
     case SEG_ABSSYM:
       // i don't know how to declare absolute symbols.
       // perhaps, like this?
@@ -519,7 +514,7 @@ bool idaapi outspec(outctx_t &ctx, uchar stype)
       btoa(buf, sizeof(buf), get_dword(ea));
       ctx.gen_printf(-1,
                      COLSTR("%s \"%s\", %s", SCOLOR_ASMDIR),
-                     ash.a_comdef, name, buf);
+                     get_ash()->a_comdef, name, buf);
   }
   return false;
 }

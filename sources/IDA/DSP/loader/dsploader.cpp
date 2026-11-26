@@ -46,8 +46,8 @@
 #include <fpro.h>
 #include <idp.hpp>
 #include <loader.hpp>
-#include <enum.hpp>
-#include <struct.hpp>
+
+#include "ida_types.hpp"
 #include <lines.hpp>
 #include <name.hpp>
 #include <bytes.hpp>
@@ -935,21 +935,20 @@ uint32 get_type_size(uint32 idx)
 void create_struct(uint32 structIdx)
 {
     std::string name = get_type_name(structIdx);
-    tid_t stId = get_struc_id(name.c_str());
+    tid_t stId = get_named_type_tid(name.c_str());
     if (stId != BADADDR)
+    {
+        idaTypeMap[structIdx] = stId;
         return;
+    }
 
     uint32 stSize = symbol[structIdx].auxEntry->auxSymb.sizes.funcSize>>3;
     char mbrClass = symbol[structIdx].storageClass==C_UNTAG ? C_MOU : C_MOS;
 
-    stId = add_struc(BADADDR,
-                     name.c_str(),
-                     mbrClass==C_MOU);
-
-    struc_t *newStruct = get_struc(stId);
-    if (newStruct)
+    tinfo_t newStruct;
+    if (dcs_ida::create_named_udt(newStruct, name.c_str(), mbrClass == C_MOU))
     {
-        idaTypeMap[structIdx] = stId;
+        idaTypeMap[structIdx] = newStruct.get_tid();
 
         uint32 idx = structIdx + symbol[structIdx].auxEntries + 1;
         while (symbol[idx].storageClass == mbrClass)
@@ -1030,7 +1029,7 @@ void create_struct(uint32 structIdx)
                     break;
             }
 
-            int err = add_struc_member(newStruct, mbrName, mbrOffset, flags, mt, mbrSize);
+            int err = dcs_ida::add_member(newStruct, mbrName, mbrOffset, flags, mt, mbrSize);
 
             if (err)
                 msg("Error adding %s.%s struct member ERR: %d\n", name.c_str(), mbrName, err);
@@ -1039,7 +1038,8 @@ void create_struct(uint32 structIdx)
             if (symbol[nextIdx].storageClass != mbrClass && mbrOffset+mbrSize<stSize)
             {
                 // need alignement
-                add_struc_member(newStruct, "__align", mbrOffset+mbrSize, byte_flag(), 0, stSize-mbrOffset-mbrSize);
+                dcs_ida::add_member(newStruct, "__align", mbrClass == C_MOU ? 0 : mbrOffset+mbrSize,
+                                   byte_flag(), nullptr, mbrClass == C_MOU ? stSize : stSize-mbrOffset-mbrSize);
             }
 
             idx = nextIdx;
@@ -1051,11 +1051,14 @@ void create_struct(uint32 structIdx)
 void create_enum(uint32 enumIdx)
 {
     std::string name = get_type_name(enumIdx);
-    enum_t enumId = get_enum(name.c_str());
+    tid_t enumId = get_named_type_tid(name.c_str());
     if (enumId != BADNODE)
+    {
+        idaTypeMap[enumIdx] = enumId;
         return;
+    }
 
-    enumId = add_enum(-1, name.c_str(), dec_flag());
+    enumId = dcs_ida::create_named_enum(name.c_str(), dec_flag());
 
     if (enumId != BADNODE)
     {
@@ -1065,7 +1068,7 @@ void create_enum(uint32 enumIdx)
         while (symbol[idx].storageClass == C_MOE)
         {
             const char* mbrName = get_symbol_name(idx);
-            int err = add_enum_member(enumId, mbrName, symbol[idx].value);
+            int err = dcs_ida::add_enum_value(enumId, mbrName, symbol[idx].value);
             if (err)
                 msg("Error adding %s.%s enum member\n", name.c_str(), mbrName);
             idx += symbol[idx].auxEntries + 1;
@@ -1316,7 +1319,7 @@ void populate_tiff_tags_enum()
 {
     const char * enumName = "TIFF_TAGS";
 
-    enum_t enumId = add_enum(-1, enumName, dec_flag());
+    tid_t enumId = dcs_ida::create_named_enum(enumName, dec_flag());
 
     if (enumId != BADNODE)
     {
@@ -1325,7 +1328,7 @@ void populate_tiff_tags_enum()
         {
             std::string name = "TAG_";
             name += iter.second;
-            int err = add_enum_member(enumId, name.c_str(), iter.first);
+            int err = dcs_ida::add_enum_value(enumId, name.c_str(), iter.first);
             if (err)
                 msg("Error adding %s.%s enum member\n", enumName, name.c_str());
         }
@@ -1342,7 +1345,7 @@ void populate_tiff_tags_enum()
             else
                 name.insert(0,"TAG_");
 
-            int err = add_enum_member(enumId, name.c_str(), iter.first);
+            int err = dcs_ida::add_enum_value(enumId, name.c_str(), iter.first);
             if (err)
                 msg("Error adding %s.%s enum member\n", enumName, name.c_str());
         }
@@ -1352,7 +1355,7 @@ void populate_tiff_tags_enum()
         {
             if (KodakTiffTagNames.find(iter.first) == KodakTiffTagNames.end())
             {
-                int err = add_enum_member(enumId, iter.second, iter.first);
+                int err = dcs_ida::add_enum_value(enumId, iter.second, iter.first);
                 if (err)
                     msg("Error adding %s.%s enum member\n", enumName, iter.second);
             }
@@ -1363,7 +1366,7 @@ void populate_tiff_tags_enum()
         {
             if (KodakTiffTagNames.find(iter.first) == KodakTiffTagNames.end())
             {
-                int err = add_enum_member(enumId, iter.second, iter.first);
+                int err = dcs_ida::add_enum_value(enumId, iter.second, iter.first);
                 if (err)
                     msg("Error adding %s.%s enum member\n", enumName, iter.second);
             }
@@ -1728,10 +1731,6 @@ int read_header (linput_t *li)
     return 1;
 }
 
-#if IDA_SDK_VERSION<730
-inline bool inf_set_be() { return inf.set_be(true); }
-#endif
-
 // Check if input file can be a Kodak DCS .BIN firmware file. If it passes return
 // and fill in the formatname otherwise return 0
 int idaapi accept_file(qstring* fileformatname, qstring* processor, linput_t* li, const char* /*filename*/)
@@ -1747,10 +1746,6 @@ int idaapi accept_file(qstring* fileformatname, qstring* processor, linput_t* li
     // read DCS header from file and parse some data sizes from it
     if (read_header(li) == 0)
         return 0;
-
-    // BIG endian check
-    if (!(header.flags & F_LITTLE) || (header.flags & F_BIG))
-        inf_set_be();
 
     // file has passed all sanity checks and might be a DOL
     *fileformatname = "Kodak DSP (COFF2 for TMS320C6x) binary";
@@ -1768,6 +1763,13 @@ void idaapi load_file(linput_t *li, ushort /*neflag*/, const char * /*fileformat
     fileLength = 0;
 
     headerGenerationMode = false;
+    typeDefMap.clear();
+    refMap.clear();
+    enumsSet.clear();
+    processedSet.clear();
+    nameMap.clear();
+    dupTypeMap.clear();
+    idaTypeMap.clear();
 
     // we need TMS320C6 support otherwise we cannot do much with DCS DSP binary
     set_processor_type("TMS320C6", SETPROC_LOADER);
@@ -1818,8 +1820,7 @@ void idaapi load_file(linput_t *li, ushort /*neflag*/, const char * /*fileformat
     msg("----------------------------------------------\n");
 
     // BIG endian check
-    if (!(header.flags & F_LITTLE) || (header.flags & F_BIG))
-        inf_set_be();
+    inf_set_be(!(header.flags & F_LITTLE) || (header.flags & F_BIG));
 
     // add segmens and load data
     if (!add_segments(li)) {

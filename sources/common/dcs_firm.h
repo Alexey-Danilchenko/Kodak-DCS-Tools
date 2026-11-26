@@ -1,5 +1,5 @@
 /*
-    dcs_firm.h - File defining data structures and functions working with 
+    dcs_firm.h - File defining data structures and functions working with
                  DCS BIN firmware files for Kodak cameras.
 
     Copyright 2013 Alexey Danilchenko
@@ -77,7 +77,7 @@ void decodeBuf(byte* from, byte* to, uint32 encoding, uint32 size);
 
 void encodeBuf(byte* from, byte* to, uint32 encoding, uint32 size, uint32 &comprSize);
 
-void dumpFirmwareInfo(DcsHeader* header, char* buf);
+void dumpFirmwareInfo(DcsHeader* header, char* buf, size_t bufSize);
 
 #endif
 

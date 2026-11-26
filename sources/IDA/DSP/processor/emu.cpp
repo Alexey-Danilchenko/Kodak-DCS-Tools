@@ -88,7 +88,7 @@ static void handle_operand(const insn_t &insn, const op_t &x, flags_t F, bool is
       break;
     default:
 badTouch:
-      warning("%a: %s,%d: bad optype %d", insn.ea, insn.get_canon_mnem(), x.n, x.type);
+      warning("%a: %s,%d: bad optype %d", insn.ea, insn.get_canon_mnem(PH), x.n, x.type);
       break;
   }
 }
@@ -163,7 +163,7 @@ inline bool isLoadToReg(uint32 code, int reg)
 //----------------------------------------------------------------------
 void process_dp_instr(ea_t ea)
 {
-  static uint32 bssEA = 0;
+  uint32 &bssEA = get_tms_bss_base();
   if (bssEA==0)
   {
     segment_t *bssSegm = get_segm_by_name(".bss");
@@ -542,7 +542,7 @@ static ea_t get_branch_ea(ea_t ea)
 //----------------------------------------------------------------------
 int idaapi emu(const insn_t &insn)
 {
-  uint32 Feature = insn.get_canon_feature();
+  uint32 Feature = insn.get_canon_feature(PH);
   flow = ((Feature & CF_STOP) == 0);
 
   if ( segtype(insn.ea) == SEG_XTRN )
@@ -629,11 +629,11 @@ int idaapi emu(const insn_t &insn)
             if ( !func_does_return(target) )
               flow = false;
 
-            tnode.altset(insn.ea, target);
+            get_tms_node().altset(insn.ea, target);
           }
           else
           {
-            tnode.altset(insn.ea, iscall ? 2 : 1);
+            get_tms_node().altset(insn.ea, iscall ? 2 : 1);
             flow = brins.cond ? true : false;
           }
         }
@@ -643,7 +643,7 @@ int idaapi emu(const insn_t &insn)
           if ( !iscall && !brins.cond )
             flow = false;
         }
-        tnode.altset_ea(insn.ea, ndx2);
+        get_tms_node().altset_ea(insn.ea, ndx2);
 
         // add offsets to the commands setting up return address
         if ( iscall && !ci.is_addkpc() )

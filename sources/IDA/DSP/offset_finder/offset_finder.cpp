@@ -36,18 +36,6 @@
 #include <set>
 
 //--------------------------------------------------------------------------
-#if IDA_SDK_VERSION<750
-int idaapi init(void)
-#else
-plugmod_t* idaapi init(void)
-#endif
-{
-    if (ph.id != PLFM_TMSC6)
-        return PLUGIN_SKIP; // only for TMS320C6xx CPUs
-    return PLUGIN_OK;
-}
-
-//--------------------------------------------------------------------------
 #define BIT1  0x2
 #define regB0 0x20
 
@@ -155,7 +143,7 @@ bool reg32k_set_info::set(ea_t ea, uint32 code)
     if (is_tms6_mvk_mvkh(code))
     {
         if ((code & 0x7CL) == 0x28      ||   // MVK.S
-            (code & 0x3EFFCL) == 0xA358  ||   // MVK.L
+            (code & 0x3EFFCL) == 0xA358  ||  // MVK.L
             (code & 0x7C1FFCL) == 0x40)      // MVK.D
         {
             // if overriding already set register - reinit. the data
@@ -179,17 +167,28 @@ bool reg32k_set_info::set(ea_t ea, uint32 code)
     return wasSet;
 }
 
-//--------------------------------------------------------------------------
-void run_manual()
+struct offset_finder_plugin_t : public plugmod_t
 {
-    static reg32k_set_info manualRegInfo;
+    reg32k_set_info manualRegInfo;
+    void run_manual();
+    bool idaapi run(size_t param) override;
+};
+
+plugmod_t *idaapi init()
+{
+    return PH.id == PLFM_TMSC6 ? new offset_finder_plugin_t : nullptr;
+}
+
+//--------------------------------------------------------------------------
+void offset_finder_plugin_t::run_manual()
+{
 
     // get screen selection
     ea_t curEa = get_screen_ea();
 
     if (is_spec_ea(curEa) || !is_code(get_flags(curEa)))
     {
-        msg("No code found at address %X\n", curEa);
+        msg("No code found at address %a\n", curEa);
         return;
     }
 
@@ -197,17 +196,17 @@ void run_manual()
     {
         if (manualRegInfo.mvk == BADADDR)
         {
-            msg("Saved high 16 bit of offset (MVKH instruction) from %X. "
+            msg("Saved high 16 bit of offset (MVKH instruction) from %a. "
                 "Now please select matching MVK instruction\n", curEa);
         }
         else if (manualRegInfo.mvkh == BADADDR)
         {
-            msg("Saved low 16 bit of offset (MVK instruction) from %X. "
+            msg("Saved low 16 bit of offset (MVK instruction) from %a. "
                 "Now please select matching MVKH instruction\n", curEa);
         }
         else
         {
-            msg("Calculated offset %X and stored it in MVK at %X\n",
+            msg("Calculated offset %a and stored it in MVK at %a\n",
                 manualRegInfo.get_address(), manualRegInfo.mvk);
 
             // add offset results
@@ -221,7 +220,7 @@ void run_manual()
     {
         // wrong instruction
         manualRegInfo.init();
-        msg("Selected instruction at %X is no MVK/MVKH - resetting\n", curEa);
+        msg("Selected instruction at %a is no MVK/MVKH - resetting\n", curEa);
         return;
     }
 }
@@ -237,7 +236,7 @@ void run_auto()
         func_t* func = get_func(get_screen_ea());
         if (!func)
         {
-            msg("No function found at address %X\n", get_screen_ea());
+            msg("No function found at address %a\n", get_screen_ea());
             return;
         }
         start = func->start_ea;
@@ -246,7 +245,7 @@ void run_auto()
 
     if (is_spec_ea(start))
     {
-        msg("No code found at address %X\n", start);
+        msg("No code found at address %a\n", start);
         return;
     }
 
@@ -315,7 +314,7 @@ void run_dp_mode()
 
     if (is_spec_ea(curEa) || !is_code(get_flags(curEa)))
     {
-        msg("No code found at address %X\n", curEa);
+        msg("No code found at address %a\n", curEa);
         return;
     }
 
@@ -328,7 +327,7 @@ void run_dp_mode()
         // add offset results
         op_offset(curEa, 0, REF_LOW16, address, bssEA);
 
-        msg("Set offset for MVK instruction at %X to .BSS address %X\n", curEa, address);
+        msg("Set offset for MVK instruction at %a to .BSS address %X\n", curEa, address);
     }
     else
     {
@@ -342,7 +341,7 @@ void run_dp_mode()
                 // LDH
                 address += (offset<<1);
                 op_offset(curEa, 0, REF_LOW16, address, bssEA);
-                msg("Set offset for LDH(U) instruction at %X to .BSS address %X\n", curEa, address);
+                msg("Set offset for LDH(U) instruction at %a to .BSS address %X\n", curEa, address);
                 break;
 
             case 0x1C:
@@ -351,42 +350,42 @@ void run_dp_mode()
                 // LDB
                 address += offset;
                 op_offset(curEa, 0, REF_LOW16, address, bssEA);
-                msg("Set offset for LDB(U) instruction at %X to .BSS address %X\n", curEa, address);
+                msg("Set offset for LDB(U) instruction at %a to .BSS address %X\n", curEa, address);
                 break;
 
             case 0x6C:
                 // LDW
                 address += (offset<<2);
                 op_offset(curEa, 0, REF_LOW16, address, bssEA);
-                msg("Set offset for LDW instruction at %X to .BSS address %X\n", curEa, address);
+                msg("Set offset for LDW instruction at %a to .BSS address %X\n", curEa, address);
                 break;
 
             case 0x3C:
                 // STB
                 address += offset;
                 op_offset(curEa, 1, REF_LOW16, address, bssEA);
-                msg("Set offset for STB instruction at %X to .BSS address %X\n", curEa, address);
+                msg("Set offset for STB instruction at %a to .BSS address %X\n", curEa, address);
                 break;
 
             case 0x5C:
                 // STH
                 address += (offset<<1);
                 op_offset(curEa, 1, REF_LOW16, address, bssEA);
-                msg("Set offset for STH instruction at %X to .BSS address %X\n", curEa, address);
+                msg("Set offset for STH instruction at %a to .BSS address %X\n", curEa, address);
                 break;
 
             case 0x7C:
                 // STW
                 address += (offset<<2);
                 op_offset(curEa, 1, REF_LOW16, address, bssEA);
-                msg("Set offset for STW instruction at %X to .BSS address %X\n", curEa, address);
+                msg("Set offset for STW instruction at %a to .BSS address %X\n", curEa, address);
                 break;
         }
     }
 }
 
 //--------------------------------------------------------------------------
-bool idaapi run(size_t param)
+bool idaapi offset_finder_plugin_t::run(size_t param)
 {
     if (param == 0)
     {
@@ -436,12 +435,12 @@ static char wanted_hotkey[] = "F10";
 idaman plugin_t PLUGIN =
 {
   IDP_INTERFACE_VERSION,
-  0,                    // plugin flags
+  PLUGIN_MULTI | PLUGIN_MOD, // plugin flags
   init,                 // initialize
 
   NULL,                 // terminate. this pointer may be NULL.
 
-  run,                  // invoke plugin
+  nullptr,              // invoke through plugmod_t
 
   comment,              // long comment about the plugin
                         // it could appear in the status line

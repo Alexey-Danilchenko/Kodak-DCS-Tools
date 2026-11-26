@@ -192,6 +192,7 @@ int  idaapi is_align_insn(ea_t ea);
 
 ea_t find_first_insn_in_packet(ea_t ea);
 
-extern netnode tnode;
+netnode &get_tms_node();
+uint32 &get_tms_bss_base();
 
 #endif // _TMS6_HPP

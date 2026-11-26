@@ -4,8 +4,8 @@
 // by working with the disassembled text this plugin should
 // work with both big and little endian PPC.
 //
-// This was ported to IDA 7.x SDK with minimal amount of changes, ideally
-// the whole thing needs to migrate to qstrings.
+// Updated for IDA 9.5. The original text-based conversion still uses
+// fixed-size scratch buffers alongside qstrings.
 
 #include <ida.hpp>
 #include <idp.hpp>
@@ -891,58 +891,17 @@ bool PPCAsm2C(ea_t ea, char* buff, int buffSize)
     return true;
 }
 
-/***************************************************************************************************
-*
-*    FUNCTION        PluginStartup
-*
-*    DESCRIPTION        Determines whether this plugin will work with the current database.
-*
-*                    IDA will call this function only once. If this function returns PLUGIN_SKIP,
-*                    IDA will never load it again. If it returns PLUGIN_OK, IDA will unload the plugin
-*                    but remember that the plugin agreed to work with the database. The plugin will
-*                    be loaded again if the user invokes it by pressing the hotkey or selecting it
-*                    from the menu. After the second load, the plugin will stay in memory.
-*
-***************************************************************************************************/
-#if IDA_SDK_VERSION<750
-int idaapi PluginStartup(void)
-#else
-plugmod_t* idaapi PluginStartup(void)
-#endif
+struct ppc2c_plugin_t : public plugmod_t
 {
-    // PPC To C only works with PPC code :)
-    if (ph.id != PLFM_PPC)
-        return PLUGIN_SKIP;
+    bool idaapi run(size_t param) override;
+};
 
-    // if PPC then this plugin is OK to use
-    return PLUGIN_OK;
+plugmod_t *idaapi PluginStartup()
+{
+    return PH.id == PLFM_PPC ? new ppc2c_plugin_t : nullptr;
 }
 
-/***************************************************************************************************
-*
-*    FUNCTION        PluginShutdown
-*
-*    DESCRIPTION        IDA will call this function when the user asks to exit. This function is *not*
-*                    called in the case of emergency exits.
-*
-***************************************************************************************************/
-
-void idaapi PluginShutdown(void)
-{
-    // any cleanup code that needs to be done on exit goes here
-}
-
-/***************************************************************************************************
-*
-*    FUNCTION        PluginMain
-*
-*    DESCRIPTION        This is the main function of plugin.
-*                    Param is an input arguement specified in plugins.cfg file.
-*                   (The default is zero.)
-*
-***************************************************************************************************/
-
-bool idaapi PluginMain(size_t param)
+bool idaapi ppc2c_plugin_t::run(size_t param)
 {
     // get the bounds for conversion
     bool always_insert_comment;
@@ -1032,12 +991,12 @@ idaman plugin_t PLUGIN =
 {
     // values
     IDP_INTERFACE_VERSION,
-    0,                       // plugin flags
+    PLUGIN_MULTI | PLUGIN_MOD, // plugin flags
 
     // functions
     PluginStartup,           // initialize
-    PluginShutdown,          // terminate. this pointer may be NULL.
-    PluginMain,              // invoke plugin
+    nullptr,          // terminate. this pointer may be NULL.
+    nullptr,              // invoke plugin
 
     // strings
     (char*)G_PLUGIN_COMMENT, // long comment about the plugin (may appear on status line or as a hint)

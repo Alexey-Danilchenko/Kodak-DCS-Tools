@@ -48,9 +48,9 @@
 #include <entry.hpp>
 #include <auto.hpp>
 #include <diskio.hpp>
-#include <struct.hpp>
+#include "ida_types.hpp"
 #include <kernwin.hpp>
-#include <enum.hpp>
+
 
 // ------------------------ Global data ------------------------
 
@@ -90,7 +90,7 @@ void populate_tiff_tags_enum()
 {
     const char * enumName = "TIFF_TAGS";
 
-    enum_t enumId = add_enum(-1, enumName, dec_flag());
+    tid_t enumId = dcs_ida::create_named_enum(enumName, dec_flag());
 
     if (enumId != BADNODE)
     {
@@ -99,7 +99,7 @@ void populate_tiff_tags_enum()
         {
             qstring name = "TAG_";
             name += iter.second;
-            int err = add_enum_member(enumId, name.c_str(), iter.first);
+            int err = dcs_ida::add_enum_value(enumId, name.c_str(), iter.first);
             if (err)
                 msg("Error adding %s.%s enum member\n", enumName, name.c_str());
         }
@@ -116,7 +116,7 @@ void populate_tiff_tags_enum()
             else
                 name.insert(0,"TAG_");
 
-            int err = add_enum_member(enumId, name.c_str(), iter.first);
+            int err = dcs_ida::add_enum_value(enumId, name.c_str(), iter.first);
             if (err)
                 msg("Error adding %s.%s enum member\n", enumName, name.c_str());
         }
@@ -126,7 +126,7 @@ void populate_tiff_tags_enum()
         {
             if (KodakTiffTagNames.find(iter.first) == KodakTiffTagNames.end())
             {
-                int err = add_enum_member(enumId, iter.second, iter.first);
+                int err = dcs_ida::add_enum_value(enumId, iter.second, iter.first);
                 if (err)
                     msg("Error adding %s.%s enum member\n", enumName, iter.second);
             }
@@ -137,7 +137,7 @@ void populate_tiff_tags_enum()
         {
             if (KodakTiffTagNames.find(iter.first) == KodakTiffTagNames.end())
             {
-                int err = add_enum_member(enumId, iter.second, iter.first);
+                int err = dcs_ida::add_enum_value(enumId, iter.second, iter.first);
                 if (err)
                     msg("Error adding %s.%s enum member\n", enumName, iter.second);
             }
@@ -165,7 +165,7 @@ void process_symbols(linput_t *li, DcsSegment& symbolSegment)
 
     // IDA PowerPC decompiler has troubles using symbols in short address
     // space (15bits) - hence create a ENUM so it is easier to read
-    enum_t shortEnumId = add_enum(-1, "SHORT_SYMBOLS", hex_flag());
+    tid_t shortEnumId = dcs_ida::create_named_enum("SHORT_SYMBOLS", hex_flag());
 
     bytevec_t binSegment;
     bytevec_t unpacked;
@@ -223,7 +223,7 @@ void process_symbols(linput_t *li, DcsSegment& symbolSegment)
                 // add short symbol
                 qstring strName("_");
                 strName += qstr;
-                int err = add_enum_member(shortEnumId, strName.c_str(), address);
+                int err = dcs_ida::add_enum_value(shortEnumId, strName.c_str(), address);
                 if (err)
                     msg("Error adding SHORT_SYMBOLS.%s enum member\n", strName.c_str());
             }
@@ -289,7 +289,7 @@ void process_help_enums(linput_t *li, DcsSegment& helpSegment)
     if (tok)
     {
         const char * enumName = "KODAK_ERROR_CODE";
-        enum_t enumId = add_enum(-1, enumName, hex_flag());
+        tid_t enumId = dcs_ida::create_named_enum(enumName, hex_flag());
 
         while (tok && enumId != BADNODE)
         {
@@ -302,7 +302,7 @@ void process_help_enums(linput_t *li, DcsSegment& helpSegment)
                 break;
             if (qsscanf(tok, "0x%x", &errCode) == 1)
             {
-                int err = add_enum_member(enumId, errName, errCode);
+                int err = dcs_ida::add_enum_value(enumId, errName, errCode);
                 if (err)
                     msg("Error adding %s.%s enum member\n", enumName, errName);
             }
@@ -317,7 +317,7 @@ void process_help_enums(linput_t *li, DcsSegment& helpSegment)
     if (tok)
     {
         const char * enumName = "KODAK_EVENT";
-        enum_t enumId = add_enum(-1, enumName, dec_flag());
+        tid_t enumId = dcs_ida::create_named_enum(enumName, dec_flag());
 
         while (tok && enumId != BADNODE)
         {
@@ -330,7 +330,7 @@ void process_help_enums(linput_t *li, DcsSegment& helpSegment)
                 break;
             if (qsscanf(tok, "%u", &evCode) == 1)
             {
-                int err = add_enum_member(enumId, evName, evCode);
+                int err = dcs_ida::add_enum_value(enumId, evName, evCode);
                 if (err)
                     msg("Error adding %s.%s enum member\n", enumName, evName);
             }
@@ -440,153 +440,77 @@ void add_segment(linput_t *li, DcsSegment& segm, uint32 romAddress)
         add_entry(address, address, name, true);
 }
 
-// adds immr_entry to the structure
-void add_immr_entry(struc_t *st,
-                    const immr_entry* cur,
-                    const immr_entry* prev,
-                    bool doName,
-                    uint32 offset = 0)
+// Add an IMMR register, preserving its byte offset and description.
+void add_immr_entry(tinfo_t &type, const immr_entry *cur,
+                    const immr_entry *prev, bool doName, uint32 offset = 0)
 {
-    uint32 prevOffset = 0;
-
     if (doName)
     {
-        auto name = cur->name;
-        qstring qstr = name;
+        qstring name = cur->name;
         uint32 address = immrBase + cur->offset;
-        if (!validate_name(&qstr, VNT_IDENT) || !force_name(address, qstr.c_str()))
-            msg("Cannot set symbol name \"%s\" for the address 0x%08X\n", name, address);
+        if (!validate_name(&name, VNT_IDENT) || !force_name(address, name.c_str()))
+            msg("Cannot set symbol name \"%s\" for the address 0x%08X\n", cur->name, address);
     }
-
-    if (prev)
-        prevOffset = prev->offset+prev->size;
+    uint32 prevOffset = prev ? prev->offset + prev->size : offset;
     if (prevOffset < cur->offset)
     {
-        char buf[256];
-        qsnprintf(buf, sizeof(buf), "reserved_%X", prevOffset);
-        add_struc_member(st,
-                         buf,
-                         prevOffset-offset,
-                         byte_flag(),
-                         0,
-                         cur->offset-prevOffset);
+        qstring name;
+        name.sprnt("reserved_%X", prevOffset);
+        dcs_ida::add_member(type, name.c_str(), prevOffset - offset,
+                           byte_flag(), nullptr, cur->offset - prevOffset);
     }
-
-    if (cur->size == 1)
-        add_struc_member(st,
-                         cur->name,
-                         cur->offset-offset,
-                         byte_flag(),
-                         0,
-                         cur->size);
-    else if (cur->size == 2)
-        add_struc_member(st,
-                         cur->name,
-                         cur->offset-offset,
-                         word_flag(),
-                         0,
-                         cur->size);
-    else if (cur->size == 4)
-        add_struc_member(st,
-                         cur->name,
-                         cur->offset-offset,
-                         dword_flag(),
-                         0,
-                         cur->size);
-    else
-        add_struc_member(st,
-                         cur->name,
-                         cur->offset-offset,
-                         byte_flag(),
-                         0,
-                         cur->size);
-
-    // set member comment
-    member_t* field = get_member(st, cur->offset-offset);
-    if (field)
-        set_member_cmt(field, cur->descr, false);
+    flags64_t flags = cur->size == 4 ? dword_flag()
+                     : cur->size == 2 ? word_flag() : byte_flag();
+    if (dcs_ida::add_member(type, cur->name, cur->offset - offset, flags,
+                          nullptr, cur->size, cur->descr) != TERR_OK)
+        msg("Cannot add IMMR member %s\n", cur->name);
 }
 
-// adds IMMR register area - in Kodak Probacks and SLR/n its always mapped
-// to 0x20000000-0x20003FFF range
+// The MPC823 register and parameter RAM layouts are fixed hardware layouts.
 void add_immr_segment()
 {
-    uint32 immrPramBase = immrBase + immrMPC823_PRAM[0].offset;
-    if (!add_segm(1, immrBase, immrBase+0x2000, ".IMMR", "BSS"))
-        qexit(1);
-    if (!add_segm(1, immrPramBase, immrPramBase+1024, ".IMMR_PRAM", "BSS"))
-        qexit(1);
-
-    // set addressing to 32 bit
+    uint32 pramOffset = immrMPC823_PRAM[0].offset;
+    uint32 immrPramBase = immrBase + pramOffset;
+    if (!add_segm(1, immrBase, immrBase + 0x2000, ".IMMR", "BSS")
+        || !add_segm(1, immrPramBase, immrPramBase + 1024, ".IMMR_PRAM", "BSS"))
+        loader_failure("Cannot create IMMR segments");
     set_segm_addressing(getseg(immrBase), 1);
     set_segm_addressing(getseg(immrPramBase), 1);
-
-    // set base name to IMMR and PRAM
     force_name(immrBase, "IMMR");
     force_name(immrPramBase, "IMMR_PRAM");
 
-    // create structures
-    tid_t stImmrT = 0;
-    tid_t stImmrP = 0;
-    struc_t *immr = 0;
-    struc_t *immrPram = 0;
+    tinfo_t full, registers, pram;
+    if (!dcs_ida::create_named_udt(full, "immr")
+        || (!doImmrSingleStruct
+            && (!dcs_ida::create_named_udt(registers, "immr_t")
+                || !dcs_ida::create_named_udt(pram, "immr_p"))))
+        loader_failure("Cannot create IMMR types");
 
-    tid_t stImmrF = add_struc(BADADDR, "immr", false);
-    struc_t *immrFull = get_struc(stImmrF);
-
+    const immr_entry *prev = nullptr;
+    for (const auto &entry : immrMPC823)
+    {
+        add_immr_entry(full, &entry, prev, doImmrSingleStruct);
+        if (!doImmrSingleStruct)
+            add_immr_entry(registers, &entry, prev, false);
+        prev = &entry;
+    }
     if (!doImmrSingleStruct)
+        create_data(immrBase, stru_flag(), registers.get_size(), registers.get_tid());
+    for (const auto &entry : immrMPC823_DPRAM)
     {
-        stImmrT = add_struc(BADADDR, "immr_t", false);
-        stImmrP = add_struc(BADADDR, "immr_p", false);
-        immr = get_struc(stImmrT);
-        immrPram = get_struc(stImmrP);
+        add_immr_entry(full, &entry, prev, false);
+        prev = &entry;
     }
-
-    const immr_entry *prevEntry = 0;
-    const immr_entry *thisEntry = immrMPC823;
-
-    // creating structures - just IMMR data up until RAM (used for segment)
-    // and full one - used for manual offset seection
-    if (immrFull && (doImmrSingleStruct || immr && immrPram))
+    const immr_entry *prevPram = nullptr;
+    for (const auto &entry : immrMPC823_PRAM)
     {
-        int length = sizeof(immrMPC823)/sizeof(immr_entry);
-        for (int i=0; i<length; i++)
-        {
-            if (!doImmrSingleStruct)
-                add_immr_entry(immr, thisEntry, prevEntry, doImmrSingleStruct);
-            add_immr_entry(immrFull, thisEntry, prevEntry, doImmrSingleStruct);
-            prevEntry = thisEntry++;
-        }
+        add_immr_entry(full, &entry, prev, doImmrSingleStruct);
         if (!doImmrSingleStruct)
-            create_data(immrBase, stru_flag(), prevEntry->offset+prevEntry->size, stImmrT);
-
-        // continue with the full one
-        length = sizeof(immrMPC823_DPRAM)/sizeof(immr_entry);
-        thisEntry = immrMPC823_DPRAM;
-        for (int i=0; i<length; i++)
-        {
-            add_immr_entry(immrFull, thisEntry, prevEntry, false);
-            prevEntry = thisEntry++;
-        }
-        length = sizeof(immrMPC823_PRAM)/sizeof(immr_entry);
-        thisEntry = immrMPC823_PRAM;
-        for (int i=0; i<length; i++)
-        {
-            if (!doImmrSingleStruct)
-                add_immr_entry(immrFull, thisEntry, prevEntry, doImmrSingleStruct);
-            add_immr_entry(immrPram,
-                           thisEntry,
-                           prevEntry,
-                           doImmrSingleStruct,
-                           immrMPC823_PRAM[0].offset);
-            prevEntry = thisEntry++;
-        }
-        if (!doImmrSingleStruct)
-            create_data(immrPramBase,
-                        stru_flag(),
-                        prevEntry->offset+prevEntry->size-immrMPC823_PRAM[0].offset,
-                        stImmrP);
+            add_immr_entry(pram, &entry, prevPram, false, pramOffset);
+        prev = prevPram = &entry;
     }
+    if (!doImmrSingleStruct)
+        create_data(immrPramBase, stru_flag(), pram.get_size(), pram.get_tid());
 }
 
 // add and populate segments
@@ -698,6 +622,11 @@ void idaapi load_file(linput_t *li, ushort /*neflag*/, const char * /*fileformat
     preloadAddress = 0;
     preloadAddressEnd = 0;
 
+    // A loader can be reused for another database in the same process.
+    symbolSegment = nullptr;
+    helpSegment = nullptr;
+    preloadAddress = preloadAddressEnd = 0;
+
     // we need PPC support otherwise we cannot do much with DCS binary
     set_processor_type("PPC", SETPROC_LOADER);
 
@@ -710,7 +639,7 @@ void idaapi load_file(linput_t *li, ushort /*neflag*/, const char * /*fileformat
 	msg("Kodak DCS Firmware Binary Image Loader ver.1.0\n");
 	msg("----------------------------------------------\n");
 
-    dumpFirmwareInfo(&header, binInfo);
+    dumpFirmwareInfo(&header, binInfo, sizeof(binInfo));
     msg("%s", binInfo);
 
     // decode segment names
