@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.25)
 
 project(DCS_IDA LANGUAGES CXX)
 
-option(BUILD_TMS320C6 "Build the patched TMS320C6 processor module" OFF)
+option(BUILD_TMS320C6 "Build the patched TMS320C6 processor module" ON)
 
 # Search path for cmake modules
 list(APPEND CMAKE_MODULE_PATH "${PROJECT_SOURCE_DIR}/cmake")

@@ -362,7 +362,7 @@ const char* value_as_string(int32 val)
 {
     static char buf[32];
 
-    sprintf(buf, "%d", val);
+    snprintf(buf, sizeof(buf), "%d", val);
 
     return buf;
 }
@@ -463,7 +463,7 @@ std::string get_type_descr(uint32 idx,
                symbol[idx].auxEntry->auxSymb.fcn_ary.dims[dimCount])
         {
             char tmpStr[20];
-            sprintf(tmpStr, "[%d]", symbol[idx].auxEntry->auxSymb.fcn_ary.dims[dimCount]);
+            snprintf(tmpStr, sizeof(tmpStr), "[%d]", symbol[idx].auxEntry->auxSymb.fcn_ary.dims[dimCount]);
             descr += tmpStr;
             dataType >>= N_DT_SHIFT;
             ++dimCount;
@@ -1084,7 +1084,7 @@ void extractSymbols()
                         if (!isIgnoredFile)
                             mark_complex_type(i);
 
-                        char regName[20];
+                        char regName[64];
                         std::string parName = get_type_descr(i, &maxTypeLength, &maxVarLength);
 
                         if (paramCount)
@@ -1096,11 +1096,11 @@ void extractSymbols()
                         regName[0] = 0;
 
                         if (symbol[i].storageClass==C_REGPARM)
-                            sprintf(regName, " /* = %s */", get_register_name(symbol[i].value));
+                            snprintf(regName, sizeof(regName), " /* = %s */", get_register_name(symbol[i].value));
                         else
                             // stack offset is in bytes against adjusted stack frame
                             // offsets in bytes, halfwords (16bit) and words (32bit)
-                            sprintf(regName, " /* = SP[%Xh], SPh[%Xh], SPw[%Xh] */",
+                            snprintf(regName, sizeof(regName), " /* = SP[%Xh], SPh[%Xh], SPw[%Xh] */",
                                              symbol[i].value,
                                              (symbol[i].value)/2,
                                              (symbol[i].value)/4);
@@ -1132,17 +1132,17 @@ void extractSymbols()
                         if (!isIgnoredFile)
                             mark_complex_type(i);
 
-                        char regName[20];
+                        char regName[64];
                         std::string parName = get_type_descr(i, &maxTypeLength, &maxVarLength);
 
                         local += "\n";
                         regName[0] = 0;
                         if (symbol[i].storageClass==C_REG)
-                            sprintf(regName, " = %s", get_register_name(symbol[i].value));
+                            snprintf(regName, sizeof(regName), " = %s", get_register_name(symbol[i].value));
                         else
                             // stack offset is in bytes against adjusted stack frame
                             // offsets in bytes, halfwords (16bit) and words (32bit)
-                            sprintf(regName, " = SP[%Xh], SPh[%Xh], SPw[%Xh]",
+                            snprintf(regName, sizeof(regName), " = SP[%Xh], SPh[%Xh], SPw[%Xh]",
                                              symbol[i].value,
                                              (symbol[i].value)/2,
                                              (symbol[i].value)/4);
@@ -1384,7 +1384,7 @@ void printCoffHeaderAndSections(TiCoffOptionalHeader *optHeader,
     for (int i=0; i<header.sectionNumber; i++)
     {
         char strSize[15];
-        sprintf(strSize, "0x%X", section[i].size);
+        snprintf(strSize, sizeof(strSize), "0x%X", section[i].size);
         printf("%2d %-25s 0x%08X 0x%08X 0x%08X %8s %4d %08X\n",
                i,
                get_symbol_name(section[i].name),

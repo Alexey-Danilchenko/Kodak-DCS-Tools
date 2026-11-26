@@ -1,7 +1,7 @@
 # Reversing tools and plugins for [IDA disassembler](https://www.hex-rays.com/products/ida/index.shtml)
 
 These sources target **IDA 9.5** and its C++17 SDK. The two firmware loaders,
-three plugins, and optional patched TMS320C6 processor module use the 64-bit
+three plugins, and patched TMS320C6 processor module use the 64-bit
 IDA database ABI, while the loaded firmware segments remain 32-bit.
 The binaries in the existing `bin/Darwin` and `bin/Windows` directories are
 legacy IDA 7.x builds; rebuild for IDA 9.5 using the instructions below.
@@ -33,8 +33,10 @@ cmake --install build-9.5 --config Release
 On this Mac, CMake is available at `/Applications/CMake.app/Contents/bin/cmake`
 if it is not on `PATH`.
 
-To include the patched DSP processor module, add `-DBUILD_TMS320C6=ON` to the
-configure command. Its sources are already included; no SDK patching is needed.
+The patched DSP processor module is built and installed by default. For an
+existing build configured with it disabled, add `-DBUILD_TMS320C6=ON` to the
+configure command once to update the CMake cache. To exclude it, use
+`-DBUILD_TMS320C6=OFF`. No SDK patching is needed.
 See [the processor notes](DSP/processor/README.md).
 
 The default macOS build uses the host architecture. To build for both Apple
