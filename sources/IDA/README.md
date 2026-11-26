@@ -3,6 +3,8 @@
 These sources target **IDA 9.5** and its C++17 SDK. The two firmware loaders,
 three plugins, and patched TMS320C6 processor module use the 64-bit
 IDA database ABI, while the loaded firmware segments remain 32-bit.
+Both loaders explicitly select a 32-bit firmware application with 4-byte
+pointers, independently of the IDA module ABI.
 The binaries in the existing `bin/Darwin` and `bin/Windows` directories are
 legacy IDA 7.x builds; rebuild for IDA 9.5 using the instructions below.
 
@@ -58,9 +60,10 @@ into your plugin configuration to enable the additional execution modes.
 
 ## Runtime validation
 
-An optional native integration check uses a matching licensed IDA 9.5
+An optional native integration check uses a matching IDA 9.5
 installation and temporary firmware copies. It checks the custom loader,
-firmware segments, enum values and widths, fixed structure offsets and comments,
+32-bit application and segment bitness, default pointer size, enum values and
+widths, fixed structure offsets and comments,
 32-bit pointer arrays, unions, autoanalysis, plugin execution, and reopening
 a second database in the same process. With the local TMS320C6 processor enabled,
 the DSP check also covers the shared processor/plugin constant matcher, compact

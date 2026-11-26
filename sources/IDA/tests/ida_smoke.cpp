@@ -74,11 +74,18 @@ static void check_database(bool ppc)
     std::printf("Loader: %s; processor: %s; segments: %d\n", loader, inf_get_procname().c_str(), get_segm_qty());
     check(std::string(loader).find(ppc ? "dcs-bin" : "dcs-dsp") != std::string::npos, "custom loader selected");
     check(PH.id == (ppc ? PLFM_PPC : PLFM_TMSC6), "processor selected");
+    check(inf_is_32bit_exactly(), "32-bit firmware application");
+    tinfo_t pointer_type;
+    check(pointer_type.create_ptr(tinfo_t(BT_VOID)) && pointer_type.get_size() == 4,
+          "default firmware pointers are 32-bit");
     check(get_segm_qty() > 0, "firmware segments created");
+    for (segment_t *segment = get_first_seg(); segment != nullptr; segment = get_next_seg(segment->start_ea))
+        check(segment->bitness == 1, "32-bit firmware segment");
     tinfo_t tags;
     check(tags.get_named_type("TIFF_TAGS") && tags.is_enum(), "TIFF tag enum created");
     if (ppc)
     {
+        check(inf_is_be(), "big-endian PowerPC firmware");
         tinfo_t immr;
         check(immr.get_named_type("immr_t"), "IMMR register type created");
         udm_t member;

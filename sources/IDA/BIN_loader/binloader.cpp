@@ -630,6 +630,9 @@ void idaapi load_file(linput_t *li, ushort /*neflag*/, const char * /*fileformat
     // we need PPC support otherwise we cannot do much with DCS binary
     set_processor_type("PPC", SETPROC_LOADER);
 
+    // Firmware bitness is independent of the IDA module address ABI.
+    inf_set_app_bitness(32);
+
 	// read header again - the module may have been unloaded
 	if (!read_header(li))
         qexit(1);

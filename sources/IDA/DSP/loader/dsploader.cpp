@@ -1774,6 +1774,9 @@ void idaapi load_file(linput_t *li, ushort /*neflag*/, const char * /*fileformat
     // we need TMS320C6 support otherwise we cannot do much with DCS DSP binary
     set_processor_type("TMS320C6", SETPROC_LOADER);
 
+    // Firmware bitness is independent of the IDA module address ABI.
+    inf_set_app_bitness(32);
+
     // first read the file in
     fileLength = qlseek(li, 0, SEEK_END);
     coffFileBuf.resize(fileLength);
