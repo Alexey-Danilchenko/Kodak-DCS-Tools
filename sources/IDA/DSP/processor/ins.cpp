@@ -12,7 +12,7 @@
 
 #include "tms6.hpp"
 
-instruc_t Instructions[] =
+const instruc_t Instructions[] =
 {
 
   // Original TMS320C62x instructions
@@ -244,13 +244,94 @@ instruc_t Instructions[] =
   { "SWAP2",      CF_USE1|CF_CHG2                 },      // Swap Bytes in Upper and Lower Register Halves
   { "SWAP4",      CF_USE1|CF_CHG2                 },      // Swap Byte Pairs in Upper and Lower Register Halves
   { "SWE",        0                               },      // Software Exception
-  { "SWENR",      0                               },      // Software Exception—No Return
+  { "SWENR",      0                               },      // Software Exception, No Return
   { "UNPKHU4",    CF_USE1|CF_CHG2                 },      // Unpack 16 MSB Into Two Lower 8-Bit Halfwords of Upper and Lower Register Halves
   { "UNPKLU4",    CF_USE1|CF_CHG2                 },      // Unpack 16 LSB Into Two Lower 8-Bit Halfwords of Upper and Lower Register Halves
   { "XORMPY",     CF_USE1|CF_USE2|CF_CHG3         },      // Galois Field Multiply With Zero Polynomial
   { "XPND2",      CF_USE1|CF_CHG2                 },      // Expand Bits to Packed 16-Bit Masks
   { "XPND4",      CF_USE1|CF_CHG2                 },      // Expand Bits to Packed 8-Bit Masks
-
+  { "CMATMPY",    CF_USE1|CF_USE2|CF_CHG3         },      // Complex Matrix Multiply, Signed Complex 16-bit (16-bit real/16-bit Imaginary)
+  { "CCMATMPYR1", CF_USE1|CF_USE2|CF_CHG3         },      // Complex Conjugate Matrix Multiply With Rounding, Signed Complex 16-bit (16-bit Real/16-bit Imaginary)
+  { "CCMPY32R1",  CF_USE1|CF_USE2|CF_CHG3         },      // Complex Multiply With Rounding and Conjugate, Signed Complex 16-bit (16-bit Real/16-bit Imaginary)
+  { "CCMATMPY",   CF_USE1|CF_USE2|CF_CHG3         },      // Complex Conjugate Matrix Multiply, Signed Complex 16-bit (16-bit real/16-bit Imaginary)
+  { "CMATMPYR1",  CF_USE1|CF_USE2|CF_CHG3         },      // Complex Matrix Multiply With Rounding, Signed Complex 16-bit (16-bit Real/16-bit Imaginary)
+  { "CMPYSP",     CF_USE1|CF_USE2|CF_CHG3         },      // Single Precision Complex Floating Point Multiply
+  { "CROT90",     CF_USE1|CF_CHG2                 },      // Complex Rotate By 90 Degrees, Signed Complex 16-bit (16-bit Real/16-bit Imaginary)
+  { "CROT270",    CF_USE1|CF_CHG2                 },      // Complex Rotate By 270 Degrees, Signed Complex 16-bit (16-bit Real/16-bit Imaginary)
+  { "DADD",       CF_USE1|CF_USE2|CF_CHG3         },      // 2-Way SIMD Addition, Packed Signed 32-bit
+  { "DADD2",      CF_USE1|CF_USE2|CF_CHG3         },      // 4-Way SIMD Addition, Packed Signed 16-bit
+  { "DADDSP",     CF_USE1|CF_USE2|CF_CHG3         },      // 2-Way SIMD Single Precision Floating Point Addition
+  { "DAPYS2",     CF_USE1|CF_USE2|CF_CHG3         },      // 4-Way SIMD Apply Sign Bits to Operand
+  { "DAVG2",      CF_USE1|CF_USE2|CF_CHG3         },      // 4-Way SIMD Average, Signed, Packed 16-bit
+  { "DAVGNR2",    CF_USE1|CF_USE2|CF_CHG3         },      // 4-Way SIMD Average Without Rounding, Signed Packed 16-bit
+  { "DAVGNRU4",   CF_USE1|CF_USE2|CF_CHG3         },      // 8-Way SIMD Average Without Rounding, Unsigned Packed 8-bit
+  { "DAVGU4",     CF_USE1|CF_USE2|CF_CHG3         },      // 8-Way SIMD Average, Unsigned Packed 8-bit
+  { "DCCMPY",     CF_USE1|CF_USE2|CF_CHG3         },      // 2-Way SIMD Complex Multiply With Conjugate, Packed Complex Signed 16-bit (16-bit Real/16-bit Imaginary)
+  { "DCCMPYR1",   CF_USE1|CF_USE2|CF_CHG3         },      // 2-Way SIMD Complex Multiply With Conjugate and Rounding, Packed Complex 16-bit (16-bit Real/16-bit Imaginary)
+  { "DCMPEQ2",    CF_USE1|CF_USE2|CF_CHG3         },      // 2-Way SIMD Compare If Equal, Packed 16-bit
+  { "DCMPEQ4",    CF_USE1|CF_USE2|CF_CHG3         },      // 4-Way SIMD Compare If Equal, Packed 8-bit
+  { "DCMPGT2",    CF_USE1|CF_USE2|CF_CHG3         },      // 2-Way SIMD Compare If Greater-Than, Packed 16-bit
+  { "DCMPGTU4",   CF_USE1|CF_USE2|CF_CHG3         },      // 4-Way SIMD Compare If Greater-Than, Unsigned Packed 8-bit
+  { "DCMPY",      CF_USE1|CF_USE2|CF_CHG3         },      // 2-Way SIMD Complex Multiply, Packed Complex 16-bit (16-bit Real/16-bit Imaginary)
+  { "DCMPYR1",    CF_USE1|CF_USE2|CF_CHG3         },      // 2-Way SIMD Complex Multiply With Rounding, Packed Complex 16-bit (16-bit Real/16-bit Imaginary)
+  { "DCROT90",    CF_USE1|CF_CHG2                 },      // 2-Way SIMD Rotate Complex Number By 270 Degrees, Packed Complex 16-bit (16-bit Real/16-bit Imaginary
+  { "DCROT270",   CF_USE1|CF_CHG2                 },      // 2-Way SIMD Rotate Complex Number By 90 Degrees, Packed Complex 16-bit (16-bit Real/16-bit Imaginary)
+  { "DINTHSPU",   CF_USE1|CF_CHG2                 },      // 2-Way SIMD Convert 16-bit Unsigned Integer to Single Precision Floating Point
+  { "DINTSPU",    CF_USE1|CF_CHG2                 },      // 2-Way SIMD Convert 32-bit Unsigned Integer to Single Precision Floating Point, Packed Unsigned 32-bit
+  { "DMAX2",      CF_USE1|CF_USE2|CF_CHG3         },      // 2-Way SIMD Maximum, Packed Signed 16-bit
+  { "DMAXU4",     CF_USE1|CF_USE2|CF_CHG3         },      // 4-Way SIMD Maximum, Packed Unsigned 8-bit
+  { "DMIN2",      CF_USE1|CF_USE2|CF_CHG3         },      // 2-Way SIMD Minimum, Packed Signed 16-bit
+  { "DMINU4",     CF_USE1|CF_USE2|CF_CHG3         },      // 4-Way SIMD Minimum, Packed Unsigned 8-bit
+  { "DMPY2",      CF_USE1|CF_USE2|CF_CHG3         },      // 4-Way SIMD Multiply, Packed Signed 16-bit
+  { "DMPYSP",     CF_USE1|CF_USE2|CF_CHG3         },      // 2-Way SIMD Multiply, Packed Single Precision Floating Point
+  { "DMPYSU4",    CF_USE1|CF_USE2|CF_CHG3         },      // 4-Way SIMD Multiply Signed By Unsigned, Packed 8-bit
+  { "DMPYU2",     CF_USE1|CF_USE2|CF_CHG3         },      // 4-Way SIMD Multiply Unisgned by Unsigned, Packed 16-bit
+  { "DMPYU4",     CF_USE1|CF_USE2|CF_CHG3         },      // 4-Way SIMD Multiply Unsigned By Unsigned, Packed 8-bit
+  { "DMVD",       CF_USE1|CF_USE2|CF_CHG3         },      // Move Two Independent Registers to a Register Pair, Delayed
+  { "DPACKH2",    CF_USE1|CF_USE2|CF_CHG3         },      // 2-Way SIMD Pack 16 MSBs Into Upper and Lower Register Halves
+  { "DPACKH4",    CF_USE1|CF_USE2|CF_CHG3         },      // 2-Way SIMD Pack Four High Bytes Into Four 8-Bit Halfwords
+  { "DPACKHL2",   CF_USE1|CF_USE2|CF_CHG3         },      // 2-Way SIMD Pack 16 MSB Into Upper and 16 LSB Into Lower Register Halves
+  { "DPACKL2",    CF_USE1|CF_USE2|CF_CHG3         },      // 2-Way SIMD Pack 16 LSBSs Into Upper and Lower Register Halves
+  { "DPACKL4",    CF_USE1|CF_USE2|CF_CHG3         },      // 2-Way SIMD Pack Four Low Bytes Into Four 8-bit Halfwords
+  { "DPACKLH2",   CF_USE1|CF_USE2|CF_CHG3         },      // 2-Way SIMD Pack 16 LSB Into Upper and 16 MSB Into Lower Register Halves
+  { "DSADD",      CF_USE1|CF_USE2|CF_CHG3         },      // 2-Way SIMD Addition With Saturation, Packed Signed 32-bit
+  { "DSADD2",     CF_USE1|CF_USE2|CF_CHG3         },      // 4-Way SIMD Addition with Saturation, Packed Signed 16-bit
+  { "DSHL",       CF_USE1|CF_USE2|CF_CHG3         },      // 2-Way SIMD Shift Left, Packed Signed 32-bit
+  { "DSHL2",      CF_USE1|CF_USE2|CF_CHG3         },      // 4-Way SIMD Shift Left, Packed Signed 16-bit
+  { "DSHR",       CF_USE1|CF_USE2|CF_CHG3         },      // 2-Way SIMD Shift Right, Packed Signed 32-bit
+  { "DSHR2",      CF_USE1|CF_USE2|CF_CHG3         },      // 4-Way SIMD Shift Right, Packed Signed 16-bit
+  { "DSHRU",      CF_USE1|CF_USE2|CF_CHG3         },      // 2-Way SIMD Shift Right, Packed Unsigned 32-bit
+  { "DSHRU2",     CF_USE1|CF_USE2|CF_CHG3         },      // 4-Way SIMD Shift Right, Packed Unsigned 16-bit
+  { "DSMPY2",     CF_USE1|CF_USE2|CF_CHG3         },      // 4-Way SIMD Multiply Signed by Signed With Left Shift and Saturation, Packed Signed 16-bit
+  { "DSPACKU4",   CF_USE1|CF_USE2|CF_CHG3         },      // 2-Way SIMD Saturate and Pack Into Unisgned Packed 8-bit
+  { "DSPINT",     CF_USE1|CF_CHG2                 },      // 2-Way SIMD Convert Single Precision Floating Point to Signed 32-bit Integer
+  { "DSPINTH",    CF_USE1|CF_CHG2                 },      // 2-Way SIMD Convert Single Precision Floating Point to Signed 16-bit Integer
+  { "DSSUB",      CF_USE1|CF_USE2|CF_CHG3         },      // 2-Way SIMD Saturating Subtract, Packed Signed 32-bit
+  { "DSSUB2",     CF_USE1|CF_USE2|CF_CHG3         },      // 4-Way SIMD Saturating Subtract, Packed Signed 16-bit
+  { "DSUB",       CF_USE1|CF_USE2|CF_CHG3         },      // 2-Way SIMD Subtract, Packed Signed 32-bit
+  { "DSUB2",      CF_USE1|CF_USE2|CF_CHG3         },      // 4-Way SIMD Subtract, Packed Signed 16-bit
+  { "DSUBSP",     CF_USE1|CF_USE2|CF_CHG3         },      // 2-Way SIMD Subtract, Packed Single Precision Floating Point
+  { "DXPND2",     CF_USE1|CF_CHG2                 },      // Expand Bits to Packed 16-bit Masks
+  { "DXPND4",     CF_USE1|CF_CHG2                 },      // Expand Bits to Packed 8-bit Masks
+  { "FADDDP",     CF_USE1|CF_USE2|CF_CHG3         },      // Fast Double-Precision Floating Point Add
+  { "FADDSP",     CF_USE1|CF_USE2|CF_CHG3         },      // Fast Single-Precision Floating Point Add
+  { "FMPYDP",     CF_USE1|CF_USE2|CF_CHG3         },      // Fast Double-Precision Floating Point Multiply
+  { "FSUBDP",     CF_USE1|CF_USE2|CF_CHG3         },      // Fast Double-Precision Floating Point Subtract
+  { "FSUBSP",     CF_USE1|CF_USE2|CF_CHG3         },      // Fast Single-Precision Floating Point Subtract
+  { "LAND",       CF_USE1|CF_USE2|CF_CHG3         },      // Logical AND
+  { "LANDN",      CF_USE1|CF_USE2|CF_CHG3         },      // Logical AND, One Operand Negated
+  { "LOR",        CF_USE1|CF_USE2|CF_CHG3         },      // Logical OR
+  { "MFENCE",     0                               },      // Memory Fence
+  { "MPYU2",      CF_USE1|CF_USE2|CF_CHG3         },      // Multiply Unsigned by Unsigned, Packed 16-bit
+  { "QMPY32",     CF_USE1|CF_USE2|CF_CHG3         },      // 4-Way SIMD Multiply, Packed Signed 32-bit
+  { "QMPYSP",     CF_USE1|CF_USE2|CF_CHG3         },      // 4-Way SIMD Floating Point Multiply, Packed Single-Precision Floating Point
+  { "QSMPY32R1",  CF_USE1|CF_USE2|CF_CHG3         },      // 4-Way SIMD Multiply with Saturation and Rounding, Packed Signed 32-bit
+  { "SHL2",       CF_USE1|CF_USE2|CF_CHG3         },      // 2-Way SIMD Shift Left, Packed Signed 16-bit
+  { "UNPKBU4",    CF_USE1|CF_CHG2                 },      // Unpack All Unsigned Packed 8-bit to Unsigned Packed 16-bit
+  { "UNPKH2",     CF_USE1|CF_CHG2                 },      // Unpack High Signed Packed 16-bit to Packed 32-bit
+  { "UNPKHU2",    CF_USE1|CF_CHG2                 },      // Unpack High Unsigned Packed 16-bit to Packed 32-bit
+  //
+  { ".fphead"                                     }       // Special fake instruction to show the fetch packet header
 };
 
 CASSERT(qnumber(Instructions) == TMS6_last);

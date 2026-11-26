@@ -11,6 +11,8 @@
  */
 
 #include "tms6.hpp"
+#include <cvt64.hpp>
+int data_id;
 
 //--------------------------------------------------------------------------
 // B14 - data page pointer
@@ -22,9 +24,7 @@ static const char *const RegNames[] =
   "A16", "A17", "A18", "A19", "A20", "A21", "A22", "A23",
   "A24", "A25", "A26", "A27", "A28", "A29", "A30", "A31",
   "B0", "B1", "B2",  "B3",  "B4",  "B5",  "B6",  "B7",
-  "B8", "B9", "B10", "B11", "B12", "B13",
-  // these are comminly accepted mnemonics for B14, B15
-  "DP", "SP",
+  "B8", "B9", "B10", "B11", "B12", "B13", "DP", "SP",
   "B16", "B17", "B18", "B19", "B20", "B21", "B22", "B23",
   "B24", "B25", "B26", "B27", "B28", "B29", "B30", "B31",
   "AMR",
@@ -61,51 +61,48 @@ static const char *const RegNames[] =
   "CS", "DS"
 };
 
-static int data_id;
-
-struct tms6_procmod_t : public procmod_t
-{
-  netnode node;
-  uint32 bss_base = 0;
-  ssize_t idaapi on_event(ssize_t msgid, va_list va) override;
-};
-
-netnode &get_tms_node()
-{
-  return GET_MODULE_DATA(tms6_procmod_t)->node;
-}
-
-uint32 &get_tms_bss_base()
-{
-  return GET_MODULE_DATA(tms6_procmod_t)->bss_base;
-}
-
 //--------------------------------------------------------------------------
-static bool idaapi skip_12(nodeidx_t n)
-{
-  nodeidx_t ndx = get_tms_node().altval(n);
-  return ndx == 1 || ndx == 2;
-}
-
-//--------------------------------------------------------------------------
-static ssize_t idaapi idb_callback(void *, int code, va_list va)
+ssize_t idaapi idb_listener_t::on_event(ssize_t code, va_list va)
 {
   switch ( code )
   {
+#ifdef CVT64
+  case idb_event::closebase:
+    pm.save_idpflags();
+    break;
+#endif
+
     case idb_event::segm_moved: // A segment is moved
                                 // Fix processor dependent address sensitive information
       {
-        get_tms_bss_base() = 0;
         ea_t from           = va_arg(va, ea_t);
         ea_t to             = va_arg(va, ea_t);
         asize_t size        = va_arg(va, asize_t);
         bool changed_netmap = va_argi(va, bool);
+        if ( pm.dp_base != BADADDR )
+        {
+          pm.dp_base = correct_address(pm.dp_base, from, to, size);
+          pm.save_idpflags();
+        }
         if ( !changed_netmap )
         {
           nodeidx_t ndx1 = ea2node(from);
           nodeidx_t ndx2 = ea2node(to);
-          get_tms_node().altshift(ndx1, ndx2, size);
-          get_tms_node().altadjust(ndx1, ndx2, size, skip_12);
+          pm.helper.altshift(ndx1, ndx2, size);
+          // like altadjust()
+          for ( nodeidx_t ndx = pm.helper.supfirst();
+                ndx != BADADDR;
+                ndx = pm.helper.supnext(ndx) )
+          {
+            tgtinfo_t tgt;
+            ea_t ea = node2ea(ndx);
+            tgt.restore_from_idb(pm, ea);
+            if ( tgt.has_target() )
+            {
+              tgt.target = correct_address(tgt.target, from, to, size);
+              tgt.save_to_idb(pm, ea);
+            }
+          }
         }
       }
       break;
@@ -113,32 +110,47 @@ static ssize_t idaapi idb_callback(void *, int code, va_list va)
   return 0;
 }
 
-//--------------------------------------------------------------------------
-// Various messages:
+//----------------------------------------------------------------------
+// This old-style callback only returns the processor module object.
 static ssize_t idaapi notify(void *, int msgid, va_list)
 {
-  if (msgid == processor_t::ev_get_procmod)
-    return size_t(SET_MODULE_DATA(tms6_procmod_t));
+  if ( msgid == processor_t::ev_get_procmod )
+    return size_t(SET_MODULE_DATA(tms6_t));
   return 0;
 }
 
-ssize_t idaapi tms6_procmod_t::on_event(ssize_t msgid, va_list va)
+//--------------------------------------------------------------------------
+ssize_t idaapi tms6_t::on_event(ssize_t msgid, va_list va)
 {
   int code = 0;
   switch ( msgid )
   {
     case processor_t::ev_init:
-      hook_to_notification_point(HT_IDB, idb_callback, this);
+      hook_event_listener(HT_IDB, &idb_listener, &LPH);
+      helper.create(PROCMOD_NODE_NAME);
       break;
 
     case processor_t::ev_term:
-      unhook_from_notification_point(HT_IDB, idb_callback, this);
+      unhook_event_listener(HT_IDB, &idb_listener);
       clr_module_data(data_id);
       break;
 
-    case processor_t::ev_newfile:
     case processor_t::ev_oldfile:
-      get_tms_node().create("$ tms node");
+      {
+        netnode old_tnode("$ tms node");
+        if ( old_tnode != BADNODE )
+        {
+          upgrade_tnode(old_tnode);
+          old_tnode.kill();
+        }
+      }
+      [[fallthrough]];
+    case processor_t::ev_ending_undo:
+      load_from_idb();
+      break;
+
+    case processor_t::ev_newfile:
+      save_idpflags();
       break;
 
     case processor_t::ev_out_header:
@@ -158,20 +170,13 @@ ssize_t idaapi tms6_procmod_t::on_event(ssize_t msgid, va_list va)
     case processor_t::ev_out_segment_start:
       {
         outctx_t *ctx = va_arg(va, outctx_t *);
-        ea_t start = va_arg(va, ea_t);
-        segment_t *seg = getseg(start);
-        segstart(*ctx, seg);
+        ea_t ea = va_arg(va, ea_t);
+        segstart(*ctx, ea);
         return 1;
       }
 
     case processor_t::ev_out_segment_end:
-      {
-        outctx_t *ctx = va_arg(va, outctx_t *);
-        ea_t start = va_arg(va, ea_t);
-        segment_t *seg = getseg(start);
-        segend(*ctx, seg);
-        return 1;
-      }
+      return 1;
 
     case processor_t::ev_ana_insn:
       {
@@ -221,10 +226,239 @@ ssize_t idaapi tms6_procmod_t::on_event(ssize_t msgid, va_list va)
         return is_align_insn(ea);
       }
 
+    case processor_t::ev_create_merge_handlers:
+      {
+        merge_data_t *md = va_arg(va, merge_data_t *);
+        create_std_procmod_handlers(*md);
+      }
+      break;
+
+    case processor_t::ev_privrange_changed:
+      // recreate node as it was migrated
+      helper.create(PROCMOD_NODE_NAME);
+      break;
+
+    case processor_t::ev_set_idp_options:
+      {
+        const char *keyword = va_arg(va, const char *);
+        int value_type = va_arg(va, int);
+        const char *value = va_arg(va, const char *);
+        const char **errmsg = va_arg(va, const char **);
+        bool idb_loaded = va_argi(va, bool);
+        const char *ret = set_idp_options(keyword, value_type, value, idb_loaded);
+        if ( ret == IDPOPT_OK )
+          return 1;
+        if ( errmsg != nullptr )
+          *errmsg = ret;
+        return -1;
+      }
+
+#ifdef CVT64
+    case processor_t::ev_cvt64_supval:
+      {
+        nodeidx_t node = va_arg(va, nodeidx_t);
+        uchar tag = va_argi(va, uchar);
+        nodeidx_t idx = va_arg(va, nodeidx_t);
+        if ( helper == node && tag == stag )
+        {
+          tgtinfo_t tgt;
+          ea_t ea = node2ea(idx);
+          tgt.restore_from_idb(*this, ea);
+          tgt.save_to_idb(*this, ea);
+          return 1;
+        }
+      }
+      break;
+#endif
+
     default:
       break;
   }
   return code;
+}
+
+//-------------------------------------------------------------------------
+void tms6_t::upgrade_tnode(const netnode &old_tnode)
+{
+  // copy branch/call info to HELPER
+  for ( nodeidx_t ndx = old_tnode.altfirst();
+        ndx != BADADDR;
+        ndx = old_tnode.altnext(ndx) )
+  {
+    nodeidx_t ndx2 = old_tnode.altval(ndx);
+    if ( ndx2 == 0 )
+      continue;
+    tgtinfo_t tgt;
+    switch ( ndx2 )
+    {
+      case 1:
+        tgt.type = tgtinfo_t::IND_BRANCH;
+        break;
+      case 2:
+        tgt.type = tgtinfo_t::IND_CALL;
+        break;
+      default:
+        {
+          ea_t target = node2ea(ndx2);
+          tgt.type = (target & 1) != 0
+                   ? tgtinfo_t::BRANCH
+                   : tgtinfo_t::CALL;
+          tgt.target = target & ~1;
+        }
+        break;
+    }
+    tgt.save_to_idb(*this, node2ea(ndx));
+  }
+}
+
+//-------------------------------------------------------------------------
+const char *tgtinfo_t::get_type_name() const
+{
+  switch ( type )
+  {
+    case tgtinfo_t::CALL:       return "CALL";
+    case tgtinfo_t::BRANCH:     return "BRANCH";
+    case tgtinfo_t::IND_CALL:   return "INDIRECT CALL";
+    case tgtinfo_t::IND_BRANCH: return "INDIRECT BRANCH";
+  }
+  return "";
+}
+
+//-------------------------------------------------------------------------
+#define TGTINFO_MAX_SIZE (1 + ea_packed_size)
+void tgtinfo_t::save_to_idb(tms6_t &pm, ea_t ea) const
+{
+  uchar buf[TGTINFO_MAX_SIZE];
+  uchar *ptr = buf;
+  uchar *end = buf + sizeof(buf);
+  ptr = pack_db(ptr, end, uchar(type));
+  if ( has_target() )
+    ptr = pack_ea(ptr, end, ea2node(target));
+  pm.helper.supset_ea(ea, buf, ptr - buf);
+}
+
+//-------------------------------------------------------------------------
+bool tgtinfo_t::restore_from_idb(const tms6_t &pm, ea_t ea)
+{
+  uchar buf[TGTINFO_MAX_SIZE];
+  ssize_t code = pm.helper.supval_ea(ea, buf, sizeof(buf));
+  if ( code < 1 )
+    return false;
+  memory_deserializer_t mmdsr(buf, code);
+  uchar t = mmdsr.unpack_db();
+  if ( t > IND_BRANCH )
+    return false;
+  type = type_t(t);
+  if ( has_target() )
+  {
+    ea_t tgt = mmdsr_unpack_ea(mmdsr);
+    target = node2ea(tgt);
+  }
+  return true;
+}
+
+//-------------------------------------------------------------------------
+static const cfgopt_t options[] =
+{
+  CFGOPT_B("TMS6_SCALE_OFFSETS", tms6_t, idpflags, ushort(IDP_SCALE_OFFSETS)),
+  CFGOPT_B("TMS6_DP_BSS", tms6_t, idpflags, ushort(IDP_DP_BSS)),
+};
+
+//--------------------------------------------------------------------------
+static const cfgopt_t *find_option(const char *name)
+{
+  for ( auto &option : options )
+    if ( streq(option.name, name) )
+      return &option;
+  return nullptr;
+}
+
+//--------------------------------------------------------------------------
+int idaapi optionscb(int /*field_id*/, form_actions_t & /*fa*/)
+{
+  return 1;
+}
+
+//--------------------------------------------------------------------------
+const char *tms6_t::set_idp_options(
+        const char *keyword,
+        int value_type,
+        const void *value,
+        bool idb_loaded)
+{
+  static const char form[] =
+"HELP\n"
+"TMS6 specific options\n"
+"\n"
+" Automatically scale offsets\n"
+"\n"
+"       If this options is on, IDA will automatically scale offsets.\n"
+"       For example,\n"
+"\n"
+"               STH .D1 A2, *A5++[2]\n"
+"\n"
+"       will be replaced by\n"
+"\n"
+"               STH .D1 A2, *A5++(4)\n"
+"\n"
+" DP base and BSS fallback\n"
+"\n"
+"       An explicit 32-bit DP base overrides register tracking.\n"
+"       BADADDR disables the explicit base. Address zero is valid.\n"
+"       The optional .bss fallback assumes B14 points to .bss/.bss_.\n"
+"       It is intended for Kodak firmware and is off by default.\n"
+"\n"
+"ENDHELP\n"
+"TMS6 specific options\n"
+" <Scale ~o~ffsets:C1>\n"
+" <Use .bss as DP fallback:C2>>\n"
+" <Explicit DP base (BADADDR disables):N:16:16::>\n"
+"\n";
+
+  if ( keyword == nullptr )
+  {
+    ushort tmpflags = 0;
+    setflag(tmpflags, 1, (idpflags & IDP_SCALE_OFFSETS) != 0);
+    setflag(tmpflags, IDP_DP_BSS, (idpflags & IDP_DP_BSS) != 0);
+    ea_t tmpbase = dp_base;
+    if ( ask_form(form, &tmpflags, &tmpbase) )
+    {
+      if ( tmpbase != BADADDR && tmpbase > 0xFFFFFFFF )
+        return IDPOPT_BADVALUE;
+      setflag(idpflags, IDP_SCALE_OFFSETS, (tmpflags & IDP_SCALE_OFFSETS) != 0);
+      setflag(idpflags, IDP_DP_BSS, (tmpflags & IDP_DP_BSS) != 0);
+      dp_base = tmpbase;
+      setflag(idpflags, IDP_DP_BASE, dp_base != BADADDR);
+    }
+  }
+  else if ( streq(keyword, "TMS6_DP_BASE") )
+  {
+    if ( value_type != IDPOPT_NUM && value_type != IDPOPT_I64 )
+      return IDPOPT_BADTYPE;
+    ea_t base = value_type == IDPOPT_NUM ? *static_cast<const uval_t *>(value)
+                                       : ea_t(*static_cast<const int64 *>(value));
+    if ( base != BADADDR && base > 0xFFFFFFFF )
+      return IDPOPT_BADVALUE;
+    dp_base = base;
+    setflag(idpflags, IDP_DP_BASE, dp_base != BADADDR);
+  }
+  else
+  {
+    const cfgopt_t *opt = find_option(keyword);
+    if ( opt != nullptr )
+    {
+      const char *errmsg = opt->apply(value_type, value, this);
+      if ( errmsg != IDPOPT_OK )
+        return errmsg;
+    }
+    else
+    {
+      return IDPOPT_BADKEY;
+    }
+  }
+  if ( idb_loaded )
+    save_idpflags();
+  return IDPOPT_OK;
 }
 
 //-----------------------------------------------------------------------
@@ -236,8 +470,8 @@ static const asm_t dspasm =
   0,
   "TMS320C6x COFF Assembler",
   0,
-  NULL,         // header lines
-  NULL,         // org
+  nullptr,         // header lines
+  nullptr,         // org
   ".end",
 
   ";",          // comment string
@@ -249,54 +483,54 @@ static const asm_t dspasm =
   ".char",      // byte directive
   ".short",     // word directive
   ".long",      // double words
-  NULL,         // no qwords
-  NULL,         // oword  (16 bytes)
-  NULL,         // float  (4 bytes)
-  NULL,         // double (8 bytes)
-  NULL,         // tbyte  (10/12 bytes)
-  NULL,         // packed decimal real
-  NULL,         // arrays (#h,#d,#v,#s(...)
+  nullptr,         // no qwords
+  nullptr,         // oword  (16 bytes)
+  nullptr,         // float  (4 bytes)
+  nullptr,         // double (8 bytes)
+  nullptr,         // tbyte  (10/12 bytes)
+  nullptr,         // packed decimal real
+  nullptr,         // arrays (#h,#d,#v,#s(...)
   ".space %s",  // uninited arrays
   ".set",       // equ
-  NULL,         // 'seg' prefix (example: push seg seg001)
+  nullptr,         // 'seg' prefix (example: push seg seg001)
   "$",          // current IP (instruction pointer)
-  NULL,         // func_header
-  NULL,         // func_footer
+  nullptr,         // func_header
+  nullptr,         // func_footer
   ".def",       // "public" name keyword
-  NULL,         // "weak"   name keyword
+  nullptr,         // "weak"   name keyword
   ".ref",       // "extrn"  name keyword
   ".usect",     // "comm" (communal variable)
-  NULL,         // get_type_name
+  nullptr,         // get_type_name
   ".align",     // "align" keyword
   '(', ')',     // lbrace, rbrace
-  NULL,    // mod
+  nullptr,    // mod
   "&",     // and
   "|",     // or
   "^",     // xor
   "!",     // not
   "<<",    // shl
   ">>",    // shr
-  NULL,    // sizeof
+  nullptr,    // sizeof
 };
 
 
-static const asm_t *const asms[] = { &dspasm, NULL };
+static const asm_t *const asms[] = { &dspasm, nullptr };
 //-----------------------------------------------------------------------
 #define FAMILY "TMS320C6 series:"
-static const char *const shnames[] = { "TMS320C6", NULL };
+static const char *const shnames[] = { "TMS320C6", nullptr };
 static const char *const lnames[] =
 {
   FAMILY"Texas Instruments TMS320C6xxx",
-  NULL
+  nullptr
 };
 
 //--------------------------------------------------------------------------
 static const uchar retcode_1[] = { 0x62, 0x63, 0x0C, 0x00 };
 
-static bytes_t retcodes[] =
+static const bytes_t retcodes[] =
 {
   { sizeof(retcode_1), retcode_1 },
-  { 0, NULL }
+  { 0, nullptr }
 };
 
 //-----------------------------------------------------------------------
@@ -312,7 +546,7 @@ processor_t LPH =
   | PR_DELAYED
   | PR_ALIGN_INSN,        // allow align instructions
                           // flag2
-  0,
+  PR2_IDP_OPTS,           // the module has processor-specific options
   8,                      // 8 bits in a byte for code segments
   8,                      // 8 bits in a byte for other segments
 
@@ -331,7 +565,7 @@ processor_t LPH =
   0,                    // size of a segment register
   rVcs, rVds,
 
-  NULL,                 // No known code start sequences
+  nullptr,                 // No known code start sequences
   retcodes,
 
   TMS6_null,

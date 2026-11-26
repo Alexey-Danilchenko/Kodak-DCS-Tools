@@ -43,8 +43,8 @@ build directory. Windows builds require MSVC 2022 or later, and Linux builds
 require GCC or Clang. Match the module architecture to the IDA application.
 
 Build outputs are under `build-9.5/ida/{loaders,plugins,procs}`. Installation
-stages the modules and `dump_coff` under `bin/IDA-9.5/<platform>` (for example,
-`bin/IDA-9.5/Darwin`). Override this with `cmake --install ... --prefix <directory>`.
+stages the modules and `dump_coff` under `bin/<platform>` (for example,
+`bin/Darwin`). Override this with `cmake --install ... --prefix <directory>`.
 IDA 9.5 module names have no `64` suffix.
 
 Copy the `loaders`, `plugins`, and optionally `procs` contents into the matching
@@ -60,7 +60,10 @@ An optional native integration check uses a matching licensed IDA 9.5
 installation and temporary firmware copies. It checks the custom loader,
 firmware segments, enum values and widths, fixed structure offsets and comments,
 32-bit pointer arrays, unions, autoanalysis, plugin execution, and reopening
-a second database in the same process.
+a second database in the same process. With the local TMS320C6 processor enabled,
+the DSP check also covers the shared processor/plugin constant matcher, compact
+instructions, register clobbers, predicates, packet boundaries, DP/SP references,
+register call/jump references, ADDKPC delay slots and plugin execution modes.
 
 ```sh
 cmake -S . -B build-9.5 -DBUILD_IDA_SMOKE_TESTS=ON -DBUILD_TMS320C6=ON \

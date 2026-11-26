@@ -63,6 +63,7 @@ if (BUILD_TMS320C6)
     add_ida_module(tms320c6 PROCESSOR SOURCES
         DSP/processor/ana.cpp
         DSP/processor/emu.cpp
+        DSP/processor/merge.cpp
         DSP/processor/ins.cpp
         DSP/processor/ins.hpp
         DSP/processor/out.cpp
@@ -79,7 +80,7 @@ add_executable(dump_coff
 
 # Stage IDA 9.5 builds separately from the checked-in IDA 7.x binaries.
 if(CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT)
-    set(CMAKE_INSTALL_PREFIX "${PROJECT_SOURCE_DIR}/bin/IDA-9.5/${CMAKE_SYSTEM_NAME}"
+    set(CMAKE_INSTALL_PREFIX "${PROJECT_SOURCE_DIR}/bin/${CMAKE_SYSTEM_NAME}"
         CACHE PATH "Installation directory" FORCE)
 endif()
 if(WIN32)
@@ -115,4 +116,8 @@ install(TARGETS dump_coff
 option(BUILD_IDA_SMOKE_TESTS "Build the headless IDA integration check" OFF)
 if(BUILD_IDA_SMOKE_TESTS)
     ida_add_idalib(ida-smoke TYPE EXECUTABLE SOURCES tests/ida_smoke.cpp)
+    if(BUILD_TMS320C6)
+        target_sources(ida-smoke PRIVATE tests/tms6_analysis_smoke.cpp)
+        target_compile_definitions(ida-smoke PRIVATE DCS_TEST_TMS6=1)
+    endif()
 endif()

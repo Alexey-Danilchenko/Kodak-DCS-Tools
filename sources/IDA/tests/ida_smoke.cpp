@@ -65,6 +65,8 @@ static void check_local_types()
           && union_type.get_size() == 4, "overlapping union members");
 }
 
+void check_tms6_analysis();
+
 static void check_database(bool ppc)
 {
     char loader[MAXSTR];
@@ -86,6 +88,10 @@ static void check_database(bool ppc)
     check_local_types();
     // Finish analysis before exercising the database plugins.
     auto_wait();
+#ifdef DCS_TEST_TMS6
+    if (!ppc)
+        check_tms6_analysis();
+#endif
     func_t *function = get_next_func(inf_get_min_ea());
     check(function != nullptr, "firmware functions analyzed");
     set_screen_ea(function->start_ea);

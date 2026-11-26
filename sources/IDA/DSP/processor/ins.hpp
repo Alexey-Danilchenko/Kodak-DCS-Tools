@@ -1,6 +1,6 @@
 /*
  *      Interactive disassembler (IDA).
- *      Copyright (c) 1990-2008 Hex-Rays
+ *      Copyright (c) 1990-2026 Hex-Rays
  *      ALL RIGHTS RESERVED.
  *
  *      TMS320C6xx - VLIW (very long instruction word) architecture
@@ -10,7 +10,7 @@
 #ifndef __INSTRS_HPP
 #define __INSTRS_HPP
 
-extern instruc_t Instructions[];
+extern const instruc_t Instructions[];
 
 enum nameNum ENUM_SIZE(uint16)
 {
@@ -250,6 +250,90 @@ TMS6_xormpy,    // Galois Field Multiply With Zero Polynomial
 TMS6_xpnd2,     // Expand Bits to Packed 16-Bit Masks
 TMS6_xpnd4,     // Expand Bits to Packed 8-Bit Masks
 
+// New TMS320C66x Instructions
+
+TMS6_cmatmpy,    // Complex Matrix Multiply, Signed Complex 16-bit (16-bit real/16-bit Imaginary)
+TMS6_ccmatmpyr1, // Complex Conjugate Matrix Multiply With Rounding, Signed Complex 16-bit (16-bit Real/16-bit Imaginary)
+TMS6_ccmpy32r1,  // Complex Multiply With Rounding and Conjugate, Signed Complex 16-bit (16-bit Real/16-bit Imaginary)
+TMS6_ccmatmpy,   // Complex Conjugate Matrix Multiply, Signed Complex 16-bit (16-bit real/16-bit Imaginary)
+TMS6_cmatmpyr1,  // Complex Matrix Multiply With Rounding, Signed Complex 16-bit (16-bit Real/16-bit Imaginary)
+TMS6_cmpysp,     // Single Precision Complex Floating Point Multiply
+TMS6_crot90,     // Complex Rotate By 90 Degrees, Signed Complex 16-bit (16-bit Real/16-bit Imaginary)
+TMS6_crot270,    // Complex Rotate By 270 Degrees, Signed Complex 16-bit (16-bit Real/16-bit Imaginary)
+TMS6_dadd,       // 2-Way SIMD Addition, Packed Signed 32-bit
+TMS6_dadd2,      // 4-Way SIMD Addition, Packed Signed 16-bit
+TMS6_daddsp,     // 2-Way SIMD Single Precision Floating Point Addition
+TMS6_dapys2,     // 4-Way SIMD Apply Sign Bits to Operand
+TMS6_davg2,      // 4-Way SIMD Average, Signed, Packed 16-bit
+TMS6_davgnr2,    // 4-Way SIMD Average Without Rounding, Signed Packed 16-bit
+TMS6_davgnru4,   // 8-Way SIMD Average Without Rounding, Unsigned Packed 8-bit
+TMS6_davgu4,     // 8-Way SIMD Average, Unsigned Packed 8-bit
+TMS6_dccmpy,     // 2-Way SIMD Complex Multiply With Conjugate, Packed Complex Signed 16-bit (16-bit Real/16-bit Imaginary)
+TMS6_dccmpyr1,   // 2-Way SIMD Complex Multiply With Conjugate and Rounding, Packed Complex 16-bit (16-bit Real/16-bit Imaginary)
+TMS6_dcmpeq2,    // 2-Way SIMD Compare If Equal, Packed 16-bit
+TMS6_dcmpeq4,    // 4-Way SIMD Compare If Equal, Packed 8-bit
+TMS6_dcmpgt2,    // 2-Way SIMD Compare If Greater-Than, Packed 16-bit
+TMS6_dcmpgtu4,   // 4-Way SIMD Compare If Greater-Than, Unsigned Packed 8-bit
+TMS6_dcmpy,      // 2-Way SIMD Complex Multiply, Packed Complex 16-bit (16-bit Real/16-bit Imaginary)
+TMS6_dcmpyr1,    // 2-Way SIMD Complex Multiply With Rounding, Packed Complex 16-bit (16-bit Real/16-bit Imaginary)
+TMS6_dcrot270,   // 2-Way SIMD Rotate Complex Number By 270 Degrees, Packed Complex 16-bit (16-bit Real/16-bit Imaginary)
+TMS6_dcrot90,    // 2-Way SIMD Rotate Complex Number By 90 Degrees, Packed Complex 16-bit (16-bit Real/16-bit Imaginary)
+TMS6_dinthspu,   // 2-Way SIMD Convert 16-bit Unsigned Integer to Single Precision Floating Point
+TMS6_dintspu,    // 2-Way SIMD Convert 32-bit Unsigned Integer to Single Precision Floating Point, Packed Unsigned 32-bit
+TMS6_dmax2,      // 2-Way SIMD Maximum, Packed Signed 16-bit
+TMS6_dmaxu4,     // 4-Way SIMD Maximum, Packed Unsigned 8-bit
+TMS6_dmin2,      // 2-Way SIMD Minimum, Packed Signed 16-bit
+TMS6_dminu4,     // 4-Way SIMD Minimum, Packed Unsigned 8-bit
+TMS6_dmpy2,      // 4-Way SIMD Multiply, Packed Signed 16-bit
+TMS6_dmpysp,     // 2-Way SIMD Multiply, Packed Single Precision Floating Point
+TMS6_dmpysu4,    // 4-Way SIMD Multiply Signed By Unsigned, Packed 8-bit
+TMS6_dmpyu2,     // 4-Way SIMD Multiply Unisgned by Unsigned, Packed 16-bit
+TMS6_dmpyu4,     // 4-Way SIMD Multiply Unsigned By Unsigned, Packed 8-bit
+TMS6_dmvd,       // Move Two Independent Registers to a Register Pair, Delayed
+TMS6_dpackh2,    // 2-Way SIMD Pack 16 MSBs Into Upper and Lower Register Halves
+TMS6_dpackh4,    // 2-Way SIMD Pack Four High Bytes Into Four 8-Bit Halfwords
+TMS6_dpackhl2,   // 2-Way SIMD Pack 16 MSB Into Upper and 16 LSB Into Lower Register Halves
+TMS6_dpackl2,    // 2-Way SIMD Pack 16 LSBSs Into Upper and Lower Register Halves
+TMS6_dpackl4,    // 2-Way SIMD Pack Four Low Bytes Into Four 8-bit Halfwords
+TMS6_dpacklh2,   // 2-Way SIMD Pack 16 LSB Into Upper and 16 MSB Into Lower Register Halves
+TMS6_dsadd,      // 2-Way SIMD Addition With Saturation, Packed Signed 32-bit
+TMS6_dsadd2,     // 4-Way SIMD Addition with Saturation, Packed Signed 16-bit
+TMS6_dshl,       // 2-Way SIMD Shift Left, Packed Signed 32-bit
+TMS6_dshl2,      // 4-Way SIMD Shift Left, Packed Signed 16-bit
+TMS6_dshr,       // 2-Way SIMD Shift Left, Packed Signed 32-bit
+TMS6_dshr2,      // 4-Way SIMD Shift Left, Packed Signed 16-bit
+TMS6_dshru,      // 2-Way SIMD Shift Right, Packed Unsigned 32-bit
+TMS6_dshru2,     // 4-Way SIMD Shift Right, Packed Unsigned 16-bit
+TMS6_dsmpy2,     // 4-Way SIMD Multiply Signed by Signed With Left Shift and Saturation, Packed Signed 16-bit
+TMS6_dspacku4,   // 2-Way SIMD Saturate and Pack Into Unisgned Packed 8-bit
+TMS6_dspint,     // 2-Way SIMD Convert Single Precision Floating Point to Signed 32-bit Integer
+TMS6_dspinth,    // 2-Way SIMD Convert Single Precision Floating Point to Signed 16-bit Integer
+TMS6_dssub,      // 2-Way SIMD Saturating Subtract, Packed Signed 32-bit
+TMS6_dssub2,     // 4-Way SIMD Saturating Subtract, Packed Signed 16-bit
+TMS6_dsub,       // 2-Way SIMD Subtract, Packed Signed 32-bit
+TMS6_dsub2,      // 4-Way SIMD Subtract, Packed Signed 16-bit
+TMS6_dsubsp,     // 2-Way SIMD Subtract, Packed Single Precision Floating Point
+TMS6_dxpnd2,     // Expand Bits to Packed 16-bit Masks
+TMS6_dxpnd4,     // Expand Bits to Packed 8-bit Masks
+TMS6_fadddp,     // Fast Double-Precision Floating Point Add
+TMS6_faddsp,     // Fast Single-Precision Floating Point Add
+TMS6_fmpydp,     // Fast Double-Precision Floating Point Multiply
+TMS6_fsubdp,     // Fast Double-Precision Floating Point Subtract
+TMS6_fsubsp,     // Fast Single-Precision Floating Point Subtract
+TMS6_land,       // Logical AND
+TMS6_landn,      // Logical AND, One Operand Negated
+TMS6_lor,        // Logical OR
+TMS6_mfence,     // Memory Fence
+TMS6_mpyu2,      // Multiply Unsigned by Unsigned, Packed 16-bit
+TMS6_qmpy32,     // 4-Way SIMD Multiply, Packed Signed 32-bit
+TMS6_qmpysp,     // 4-Way SIMD Floating Point Multiply, Packed Single-Precision Floating Point
+TMS6_qsmpy32r1,  // 4-Way SIMD Multiply with Saturation and Rounding, Packed Signed 32-bit
+TMS6_shl2,       // 2-Way SIMD Shift Left, Packed Signed 16-bit
+TMS6_unpkbu4,    // Unpack All Unsigned Packed 8-bit to Unsigned Packed 16-bit
+TMS6_unpkh2,     // Unpack High Signed Packed 16-bit to Packed 32-bit
+TMS6_unpkhu2,    // Unpack High Unsigned Packed 16-bit to Packed 32-bit
+
+TMS6_fphead,     // Special fake instruction to show the fetch packet header
 TMS6_last,
 
     };

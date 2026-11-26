@@ -8,16 +8,16 @@
  *
  *      TMS320C6xx - VLIW (very long instruction word) architecture
  *
- *      Updated to handling calls and delays calculations better.
- *      (C) 2013-2014, 2020 by Alexey Danilchenko.
- *
  */
 
 #include "tms6.hpp"
+#include "../tms6_analysis.hpp"
 
-static bool flow;
+// Local analysis enhancements (C) 2013-2014, 2020 Alexey Danilchenko.
+// Reworked for the IDA 9.5 decoder and database model.
+
 //------------------------------------------------------------------------
-static void set_immd_bit(const insn_t &insn, int n, flags_t F)
+static void set_immd_bit(const insn_t &insn, int n, flags64_t F)
 {
   set_immd(insn.ea);
   if ( is_defarg(F, n) )
@@ -55,7 +55,7 @@ static void set_immd_bit(const insn_t &insn, int n, flags_t F)
 }
 
 //----------------------------------------------------------------------
-static void handle_operand(const insn_t &insn, const op_t &x, flags_t F, bool isload)
+static void handle_operand(const insn_t &insn, const op_t &x, flags64_t F, bool isload)
 {
   switch ( x.type )
   {
@@ -82,404 +82,173 @@ static void handle_operand(const insn_t &insn, const op_t &x, flags_t F, bool is
     case o_near:
       {
         ea_t ea = to_ea(insn.cs, x.addr);
-        ea_t ref = find_first_insn_in_packet(ea);
-        insn.add_cref(ref, x.offb, fl_JN);
+        if ( insn.itype == TMS6_addkpc )
+          insn.add_dref(ea, x.offb, dr_O); // Produces an address; does not branch.
+        else
+        {
+          ea_t ref = get_start_of_exec_packet(ea);
+          insn.add_cref(ref, x.offb, fl_JN);
+        }
       }
       break;
     default:
 badTouch:
-      warning("%a: %s,%d: bad optype %d", insn.ea, insn.get_canon_mnem(PH), x.n, x.type);
-      break;
+      INTERR(10380);
   }
 }
 
 //----------------------------------------------------------------------
-ea_t find_first_insn_in_packet(ea_t ea)
+bool insn_has_pbit(ea_t ea)
 {
-  if ( !is_spec_ea(ea) )
+  uint32 fph = 0;
+  if ( get_fph(&fph, get_fph_pos(ea)) )
   {
-    ea_t ea2 = prev_not_tail(ea);
-    while ( (ea & 0x1F) != 0 || (get_dword(ea2) & BIT0) != 0)
+    if ( fph_is_compact_insn(fph, get_word_pos(ea, false)) )
+      return fph_has_pbit(fph, fph_layout_pos(fph, ea));
+  }
+
+  return (get_dword(ea) & BIT0) != 0;
+}
+
+//----------------------------------------------------------------------
+ea_t get_prev(ea_t ea)
+{
+  ea_t prev_ea = prev_not_tail(ea);
+  if ( prev_ea == BADADDR || !is_code(get_flags32(prev_ea)) )
+    return BADADDR;
+
+  return prev_ea;
+}
+
+//----------------------------------------------------------------------
+bool is_first_insn_of_exec_packet(ea_t ea, bool prev)
+{
+  if ( prev )
+  {
+    ea = get_prev(ea);
+    if ( ea == BADADDR )
+      return 1;
+  }
+
+  // we can't just simply skip the fph above the insn,
+  // because there might be a compact instruction where the p-bit is set
+  // example: .text:00000020 5A A3 20 02       ||      MVK     .L2    8, B4
+  if ( is_fph(ea, get_dword(ea)) )
+  {
+    // skip the fph
+    ea_t above_fph = prev_not_tail(ea);
+    if ( above_fph != BADADDR && is_code(get_flags32(above_fph)) )
     {
-      if ( ea2 == BADADDR
-        || !is_code(get_flags(ea2))
-        || (get_dword(ea2) & BIT0) == 0 )
-      {
-        break;
-      }
-      ea = ea2;
-      ea2 = prev_not_tail(ea);
+      // figure out if its not a compact insn in the fph
+      ea_t above_fph_pos = get_fph_pos(above_fph);
+      if ( above_fph_pos == ea ) // if its the same fph
+        return !insn_has_pbit(above_fph);
     }
   }
+
+  // fixes an issue where the subroutine may end
+  // .text:00000D74 000 62 01 86 01   ||      ADDKPC  .S2    __stub_ret, B3, 0
+  return !insn_has_pbit(ea);
+}
+
+//----------------------------------------------------------------------
+// ea = current fetch packet
+ea_t get_start_of_exec_packet(ea_t ea)
+{
+  if ( is_spec_ea(ea) )
+    return ea;
+
+  if ( !is_fph(ea, get_dword(ea))
+    && is_first_insn_of_exec_packet(ea, true) )
+  {
+    return ea;
+  }
+
+  // execute packets can cross fetch packet bounds
+  for ( size_t i = 8; i != 0; --i )
+  {
+    ea_t prev_ea = prev_not_tail(ea);
+    if ( prev_ea == BADADDR || !is_code(get_flags32(prev_ea))
+      || (!is_fph(prev_ea, get_dword(prev_ea))
+       && is_first_insn_of_exec_packet(prev_ea)) )
+    {
+      break;
+    }
+
+    ea = prev_ea;
+  }
+
   return ea;
 }
 
 //----------------------------------------------------------------------
-inline bool is_tms6_nop(uint32 code)
+static int get_delay(const insn_t &insn)
 {
-  return (code & 0x21FFEL) == 0;
-}
-
-//----------------------------------------------------------------------
-inline bool is_tms6_bnop(uint32 code)
-{
-  return (code & 0x00001FFC) == 0x00000120      // Branch Using a Displacement With NOP
-      || (code & 0x0F830FFE) == 0x00800362;     // Branch Using a Register With NOP
-}
-
-//----------------------------------------------------------------------
-inline bool is_tms6_addkpc(uint32 code)
-{
-  return (code & 0x1FFCL) == 0x160;
-}
-
-//----------------------------------------------------------------------
-inline bool is_tms6_mvk_mvkh(uint32 code)
-{
-  return (code & 0x7CL)     == 0x28
-      || (code & 0x7CL)     == 0x68
-      || (code & 0x3EFFCL)  == 0xA358
-      || (code & 0x7C1FFCL) == 0x40;
-}
-
-//----------------------------------------------------------------------
-inline int get_dst_reg(uint32 code)
-{
-  return (code & BIT1) ? ((int(code >> 23) & 0x1F) + rB0)
-                       :  (int(code >> 23) & 0x1F);
-}
-
-//----------------------------------------------------------------------
-inline bool isLoadToReg(uint32 code, int reg)
-{
-  if ((code & 0x17C) == 0x134 ||   // LDNW
-      (code & 0x17C) == 0x64  ||   // LDW
-      (code & 0x7C)  == 0x6C)      // LDW with 15bit offset
-    return get_dst_reg(code) == reg;
-
-  return false;
-}
-
-//----------------------------------------------------------------------
-void process_dp_instr(ea_t ea)
-{
-  uint32 &bssEA = get_tms_bss_base();
-  if (bssEA==0)
+  switch ( insn.itype )
   {
-    segment_t *bssSegm = get_segm_by_name(".bss");
-    if (!bssSegm)
-      // try one modified ny DCS loader
-      bssSegm = get_segm_by_name(".bss_");
-    if (bssSegm)
-      bssEA = (uint32)bssSegm->start_ea;
-  }
-
-  if (bssEA==0)
-    return;
-
-  // main functionality
-  uint32 code = get_dword(ea);
-  uint32 offset = (code>>8) & 0x7FFF;
-  uint32 address = bssEA;
-  // the codes below is for DP(B14) register
-  switch (code & 0xFC)
-  {
-    case 0xC:
-      // LDHU
-    case 0x4C:
-      // LDH
-      address += (offset<<1);
-      if (!is_off0(get_flags(ea)))
-          op_offset(ea, 0, REF_LOW16, address, bssEA);
-      break;
-
-    case 0x1C:
-      // LDBU
-    case 0x2C:
-      // LDB
-      address += offset;
-      if (!is_off0(get_flags(ea)))
-          op_offset(ea, 0, REF_LOW16, address, bssEA);
-      break;
-
-    case 0x6C:
-      // LDW
-      address += (offset<<2);
-      if (!is_off0(get_flags(ea)))
-          op_offset(ea, 0, REF_LOW16, address, bssEA);
-      break;
-
-    case 0x3C:
-      // STB
-      address += offset;
-      if (!is_off1(get_flags(ea)))
-          op_offset(ea, 1, REF_LOW16, address, bssEA);
-      break;
-
-    case 0x5C:
-      // STH
-      address += (offset<<1);
-      if (!is_off1(get_flags(ea)))
-          op_offset(ea, 1, REF_LOW16, address, bssEA);
-      break;
-
-    case 0x7C:
-      // STW
-      address += (offset<<2);
-      if (!is_off1(get_flags(ea)))
-          op_offset(ea, 1, REF_LOW16, address, bssEA);
-      break;
+    case TMS6_nop:
+      return insn.Op1.value;
+    case TMS6_bnop:
+      return insn.Op2.value;
+    case TMS6_addkpc:
+      return insn.Op3.value + 1;
+    case TMS6_daddsp:
+    case TMS6_dinthspu:
+    case TMS6_dintspu:
+    case TMS6_dspint:
+    case TMS6_dspinth:
+    case TMS6_dsubsp:
+    case TMS6_fsubdp:
+    case TMS6_fsubsp:
+      return 2;
+    case TMS6_cmatmpy:
+    case TMS6_ccmatmpyr1:
+    case TMS6_ccmpy32r1:
+    case TMS6_ccmatmpy:
+    case TMS6_cmatmpyr1:
+    case TMS6_cmpysp:
+    case TMS6_dccmpy:
+    case TMS6_dccmpyr1:
+    case TMS6_dcmpy:
+    case TMS6_dcmpyr1:
+    case TMS6_dmpy2:
+    case TMS6_dmpysp:
+    case TMS6_dmpysu4:
+    case TMS6_dmpyu2:
+    case TMS6_dmpyu4:
+    case TMS6_dmvd:
+    case TMS6_dsmpy2:
+    case TMS6_fadddp:
+    case TMS6_faddsp:
+    case TMS6_fmpydp:
+    case TMS6_mpyu2:
+    case TMS6_qmpy32:
+    case TMS6_qmpysp:
+    case TMS6_qsmpy32r1:
+      return 3;
+    case TMS6_callp:
+      return 5;
+    default: // DAVG2, DAVGNR2, DAVGNRU4, DAVGU4, DXPND2, DXPND4
+      return 1;
   }
 }
 
 //----------------------------------------------------------------------
-static int get_delay(uint32 code)
-{
-  if ( is_tms6_nop(code) )                        // NOP
-    return int((code >> 13) & 0xF) + 1;
-  if ( is_tms6_bnop(code) )                       // BNOP
-    return int((code >> 13) & 0x7);
-  if ( is_tms6_addkpc(code) )                     // ADDKPC
-    return int((code >> 13) & 0x7) + 1;
-  return 1;
-}
-
-//----------------------------------------------------------------------
-struct call_info_t
-{
-  ea_t mvk;
-  ea_t mvkh;
-  ea_t next;
-  ea_t addkpc;
-  int reg;
-  // call_info_t(ea_t n) : mvk(BADADDR), mvkh(BADADDR), next(n), addkpc(BADADDR), reg(-1) {}
-  call_info_t(ea_t n) : mvk(BADADDR), mvkh(BADADDR), next(n), addkpc(BADADDR), reg(rB3) {}
-  bool call_is_present() { return (mvk != BADADDR && mvkh != BADADDR) || addkpc != BADADDR; }
-  bool is_addkpc() { return addkpc != BADADDR; }
-  void test(ea_t ea, uint32 code);
-};
-
-//----------------------------------------------------------------------
-inline uint16 get_mvk_op(uint32 code)
-{
-  return ((code & 0x3EFFCL)==0xA358)
-            ? uint16(code>>18) & 0x1F
-            : (((code & 0x7C1FFCL)==0x40)
-                ? uint16(code>>13) & 0x1F
-                : uint16(code >> 7));
-}
-
-inline uint32 get_addkpc_addr(ea_t addkpcAddr, uint32 code)
-{
-  return (addkpcAddr & (~0x1F)) + ((code >> 14) & 0x1FC);
-}
-
-void call_info_t::test(ea_t ea, uint32 code)
-{
-  if (call_is_present())
-    return;
-
- if (((code & 0xF000007CL) == 0x28   ||  // unconditional MVK.S
-      (code & 0xF003EFFCL) == 0xA358 ||  // unconditional MVK.L
-      (code & 0xF07C1FFCL) == 0x40)  &&  // unconditional MVK.D
-    mvk == BADADDR)
-  { // unconditional MVK.S
-    int mvk_reg = int(code >> 23) & 0x1F;
-    if ( code & BIT1 )
-      mvk_reg += rB0;
-    if ( (reg == -1 || reg == mvk_reg) && ushort(next) == get_mvk_op(code) )
-    {
-      reg  = mvk_reg;
-      mvk  = ea;
-    }
-  }
-  else if ( (code & 0xF000007CL) == 0x68 && mvkh == BADADDR )
-  { // unconditional MVKH.S
-    int mvk_reg = int(code >> 23) & 0x1F;
-    if ( code & BIT1 )
-      mvk_reg += rB0;
-    if ( (reg == -1 || reg == mvk_reg) && ushort(next>>16) == get_mvk_op(code) )
-    {
-      reg  = mvk_reg;
-      mvkh = ea;
-    }
-  }
-  else if ( (code & 0xF0001FFCL) == 0x160 && addkpc == BADADDR )
-  {
-    // unconditional ADDKPC
-    int addkpc_reg = int(code >> 23) & 0x1F;
-    if ( code & BIT1 )
-      addkpc_reg += rB0;
-    if (reg == -1 && next == get_addkpc_addr(ea, code))
-    {
-      reg = addkpc_reg;
-      addkpc = ea;
-    }
-  }
-}
-
-struct reg32k_set_info
-{
-  ea_t mvk;
-  uint16 mvkOp;
-  ea_t mvkh;
-  uint16 mvkhOp;
-  bool regOverloaded;  // whether the searched reg is written by LDW/LDNW or another MVK/MVKH
-  int reg;
-
-  reg32k_set_info(int regOp) : mvk(BADADDR), mvkh(BADADDR), regOverloaded(false), reg(regOp), mvkOp(0), mvkhOp(0) {}
-  bool found_address(void) { return mvk != BADADDR && mvkh != BADADDR; }
-  bool searchFinished() { return  regOverloaded || found_address(); }
-  void test(ea_t ea, uint32 code);
-  ea_t get_address() { return found_address() ? (uint32)mvkOp | (uint32)(mvkhOp<<16) : BADADDR; }
-};
-
-void reg32k_set_info::test(ea_t ea, uint32 code)
-{
-  if (isLoadToReg(code, reg))
-    regOverloaded = true;
-  else if (is_tms6_mvk_mvkh(code))
-  {
-    int mvk_reg = get_dst_reg(code);
-
-    if ((code & 0xF000007CL) == 0x28   ||   // unconditional MVK.S
-        (code & 0xF003EFFCL) == 0xA358 ||   // unconditional MVK.L
-        (code & 0xF07C1FFCL) == 0x40)       // unconditional MVK.D
-    {
-      if (mvk == BADADDR)
-        if (reg==-1 || reg == mvk_reg)
-        {
-          reg = mvk_reg;
-          mvk = ea;
-          mvkOp = get_mvk_op(code);
-        }
-      else if (reg == mvk_reg)
-        regOverloaded = true;
-    }
-    else if ((code & 0xF000007CL) == 0x68)  // unconditional MVKH.S
-    {
-      if (mvkh == BADADDR)
-        if (reg==-1 || reg == mvk_reg)
-        {
-          reg  = mvk_reg;
-          mvkh = ea;
-          mvkhOp = get_mvk_op(code);
-        }
-      else if (reg == mvk_reg)
-        regOverloaded = true;
-    }
-  }
-}
-
-
-//----------------------------------------------------------------------
-static void get_preceding_address_details(
-  insn_t insn, ea_t ea, reg32k_set_info *ci, bool includeStartEA = false, int lookupPackets = 5)
-{
-  // convert fetch packets to isntructions
-  int lookupInstr = ((ea & 0x1F)>>2) + lookupPackets*8;
-  bool isPacket = (get_dword(ea) & BIT0) != 0;;
-
-  if ( !is_spec_ea(ea) )
-  {
-    while ( lookupInstr>0 || isPacket )
-    {
-      ea_t ea2 = prev_not_tail(ea);
-      if ( ea2 == BADADDR || !is_code(get_flags(ea2)) )
-        break;
-      if ( includeStartEA )
-        ci->test(ea, get_dword(ea));
-      else
-        ci->test(ea2, get_dword(ea2));
-      if ( ci->searchFinished() )
-        break;
-      isPacket = (get_dword(ea2) & BIT0) != 0;
-      --lookupInstr;
-      ea = ea2;
-    }
-  }
-
-  // populate offsets
-  if (ci->found_address())
-  {
-    ea_t target = find_first_insn_in_packet(ci->get_address());
-    // add offset results
-    if ( !is_off0(get_flags(ci->mvk)) )
-      op_offset(ci->mvk, 0, REF_LOW16, target, insn.cs, 0);
-    if ( !is_off0(get_flags(ci->mvkh)) )
-      op_offset(ci->mvkh, 0, REF_HIGH16, target, insn.cs, 0);
-  }
-}
-
-//----------------------------------------------------------------------
-static void analyzeMvkMvkhOffsets(insn_t insn, ea_t ea, int lookupPackets = 3)
-{
-  // This attempts to analyze offsets in MVK/MVKH pairs
-  // It should be called for ea of the branch/call and
-  // walks upwards looking for MVK and searching corresponding
-  // MVKH pair to see if they produce a constant
-
-  // convert fetch packets to isntructions
-  int lookupInstr = ((ea & 0x1F)>>2) + lookupPackets*8;
-  bool isPacket = (get_dword(ea) & BIT0) != 0;
-  uint32 regMaskA = 0;
-  uint32 regMaskB = 0;
-
-  if (!is_spec_ea(ea))
-  {
-    while (lookupInstr>0 || isPacket)
-    {
-      ea_t ea2 = prev_not_tail(ea);
-      if ( ea2 == BADADDR || !is_code(get_flags(ea2)) )
-        break;
-
-      uint32 code = get_dword(ea2);
-      if ( is_tms6_mvk_mvkh(code) )
-      {
-        int regOp = get_dst_reg(code);
-        bool processed = (regOp < rB0) ? ((regMaskA & (BIT0<<regOp)) != 0)
-                                       : ((regMaskB & (BIT0<<(regOp-rB0))) != 0);
-
-        // walk up 3 packets searching matching MVK/MVKH and fill the offsets if found
-        if ( !processed )
-        {
-          reg32k_set_info reg(regOp);
-          get_preceding_address_details(insn, ea2, &reg, true);
-
-          // mark as processed
-          if ( reg.found_address() )
-          {
-            if (regOp < rB0)
-              regMaskA |= BIT0<<regOp;
-            else
-              regMaskB |= BIT0<<(regOp-rB0);
-          }
-        }
-      }
-
-      isPacket = (get_dword(ea2) & BIT0) != 0;
-      --lookupInstr;
-      ea = ea2;
-    }
-  }
-}
-
-//----------------------------------------------------------------------
-static int calc_packet_delay(ea_t ea, call_info_t *ci)
+static int calc_packet_delay(ea_t ea)
 {
   int delay = 1;
-  while ( true )
+  insn_t insn;
+  while ( decode_insn(&insn, ea) > 0 )
   {
-    uint32 code = get_dword(ea);
-    int d2 = get_delay(code);
-    if ( d2 > delay )
-      delay = d2;
-    ci->test(ea, code);
-    if ( (code & BIT0) == 0 )
-      break;
-    ea += 4;
-    if ( !is_code(get_flags(ea)) )
-      break;
+    if ( insn.itype != TMS6_fphead )
+    {
+      int d2 = get_delay(insn);
+      if ( d2 > delay )
+        delay = d2;
+      if ( (insn.cflags & aux_para) == 0 )
+        break;
+    }
+    ea += insn.size;
   }
   return delay;
 }
@@ -488,68 +257,64 @@ static int calc_packet_delay(ea_t ea, call_info_t *ci)
 static ea_t find_prev_packet(ea_t ea)
 {
   ea_t res = BADADDR;
-  while ( 1 )
+
+  while ( true )
   {
     ea_t ea2 = prev_not_tail(res != BADADDR ? res : ea);
     if ( ea2 == BADADDR )
       break;
-    if ( !is_code(get_flags(ea2)) )
+
+    if ( !is_code(get_flags32(ea2)) )
       break;
+
     res = ea2;
-    if ( (get_dword(ea2) & BIT0) == 0 )
+
+    if ( !insn_has_pbit(ea2) )
       break;
   }
+
   return res;
 }
 
 //----------------------------------------------------------------------
+// returns the branch instruction
 static ea_t get_branch_ea(ea_t ea)
 {
-  while ( 1 )
+  insn_t insn;
+  while ( decode_insn(&insn, ea) > 0 )
   {
-    uint32 code = get_dword(ea);
-    if ( (code >> 28) == cAL )
+    if ( insn.cond == cAL )
     {
-      switch ( (code >> 2) & 0x1F )
+      if ( insn.itype == TMS6_b
+        || insn.itype == TMS6_bnop // sunit check needed?_
+        || insn.itype == TMS6_bdec
+        || insn.itype == TMS6_bpos )
       {
-        case 0x04:                      // bcond()
-          return ea;
-        case 0x08:                      // S unit
-        case 0x18:
-          {
-            int opcode = int(code >> 6) & 0x3F;
-            switch ( opcode )
-            {
-              case 0:           // bdec/bpos
-              case 3:           // b irp
-              case 4:           // bnop
-              case 13:          // b
-                return ea;
-            }
-          }
-          break;
+        return insn.ea;
       }
     }
-    if ( (code & BIT0) == 0 )
+
+    // looks downwards inside the packet until the bottom
+    if ( (insn.cflags & aux_para) == 0 )
       break;
-    ea += 4;
-    if ( !is_code(get_flags(ea)) )
-      break;
+
+    ea += insn.size;
   }
+
   return BADADDR;
 }
 
 //----------------------------------------------------------------------
-int idaapi emu(const insn_t &insn)
+int tms6_t::emu(const insn_t &insn)
 {
-  uint32 Feature = insn.get_canon_feature(PH);
+  uint32 Feature = insn.get_canon_feature(ph);
   flow = ((Feature & CF_STOP) == 0);
 
   if ( segtype(insn.ea) == SEG_XTRN )
   {
     flow = false;
   }
-  else if ( (insn.cflags & aux_para) == 0 )           // the last instruction of packet
+  else if ( (insn.cflags & aux_para) == 0 && insn.itype != TMS6_fphead ) // the last instruction of packet
   {
     // From spru732j.pdf:
     // Although branch instructions take one execute phase, there are five
@@ -558,103 +323,89 @@ int idaapi emu(const insn_t &insn)
 
     // We look backwards for five delay slots to check for an unconditionnal
     // branch instruction.
-
-    ea_t ea = find_first_insn_in_packet(insn.ea);
+    ea_t ea = get_start_of_exec_packet(insn.ea);
     int delay = 0;
-    call_info_t ci(insn.ea+insn.size);
-    while ( 1 )
+    while ( true )
     {
       // If there are any crefs to this address, we cannot guarantee that
       // the branch instruction really got executed.
-      if ( has_xref(get_flags(ea)) )
+      if ( has_xref(get_flags32(ea)) )
         break;
 
       // Increment delay count for this packet.
-      delay += calc_packet_delay(ea, &ci);
+      delay += calc_packet_delay(ea);
       if ( delay > 5 )
         break;
 
+      insn_t ea_insn;
+      if ( decode_insn(&ea_insn, ea) <= 0 )
+        break;
+
       // Unless we have a bnop instruction, seek to the previous packet.
-      bool is_bnop = is_tms6_bnop(get_dword(ea));
+      bool is_bnop = ea_insn.itype == TMS6_bnop;
       if ( !is_bnop )
       {
-        ea = find_prev_packet(ea);
+        ea = find_prev_packet(ea); // returns the bottom of the previous packet
         if ( ea == BADADDR )
           break;
-        ea = find_first_insn_in_packet(ea);
+        ea = get_start_of_exec_packet(ea);
       }
 
       ea_t brea;
       if ( delay == 5 && (brea=get_branch_ea(ea)) != BADADDR )
       {
+        if ( decode_insn(&ea_insn, ea) <= 0 )
+          break;
+
         // We seeked to the previous packet and it was a bnop. The check
         // for delay == 5 is no longer correct, since we did not take into
         // account the delays of the bnop instruction itself.
-        if ( is_tms6_bnop(get_dword(ea)) && !is_bnop )
+        if ( ea_insn.itype == TMS6_bnop && !is_bnop )
           break;
 
         insn_t brins;
-        calc_packet_delay(ea, &ci);      // just to test for MVK/MVKH
-        bool iscall = ci.call_is_present();
-        decode_insn(&brins, brea);
-        nodeidx_t ndx2;
+        dcs_tms6::constant_t ret;
+        ea_t next = insn.ea + insn.size;
+        insn_t continuation;
+        if ( decode_insn(&continuation, next) > 0 && continuation.itype == TMS6_fphead )
+          next += continuation.size;
+        bool iscall = dcs_tms6::find_constant(next, rB3, &ret, 0, 40, brea, insn.ea)
+                   && ret.value == uint32(next);
+        if ( decode_insn(&brins, brea) <= 0 )
+          break;
+
+        tgtinfo_t tgt{};
+        ea_t target = BADADDR;
         if ( brins.Op1.type == o_near )
+          target = to_ea(brins.cs, brins.Op1.addr);
+        else if ( brins.Op1.type == o_reg )
         {
-          ea_t target = to_ea(brins.cs, brins.Op1.addr);
-          if ( iscall )
+          dcs_tms6::constant_t dest;
+          if ( dcs_tms6::find_constant(brins.ea, brins.Op1.reg, &dest)
+            && is_loaded(dest.value) )
           {
-            target = find_first_insn_in_packet(target);
-            brins.add_cref(target, brins.Op1.offb, fl_CN);
-            if ( !func_does_return(target) )
-              flow = false;
+            target = dest.value;
+            dcs_tms6::set_pair_offsets(dest);
           }
-          else
-          {
-            flow = false;
-            target++;
-          }
-          ndx2 = ea2node(target);
         }
-        // attempt to implement branching by register
-        else if (brins.Op1.type == o_reg)
+        if ( target != BADADDR )
         {
-          // walk up to 5 fetch packets up looking for MVK/MVKH relevant for this call
-          reg32k_set_info ci(brins.Op1.reg);
-          get_preceding_address_details(brins, brins.ea, &ci);
-          if ( ci.found_address() )
-          {
-            ea_t target = find_first_insn_in_packet(ci.get_address());
-
-            brins.add_cref(0, target, fl_CF);
-            if ( !func_does_return(target) )
-              flow = false;
-
-            get_tms_node().altset(insn.ea, target);
-          }
-          else
-          {
-            get_tms_node().altset(insn.ea, iscall ? 2 : 1);
-            flow = brins.cond ? true : false;
-          }
+          target = get_start_of_exec_packet(target);
+          brins.add_cref(target, brins.Op1.offb, iscall ? fl_CN : fl_JN);
+          tgt.type = iscall ? tgtinfo_t::CALL : tgtinfo_t::BRANCH;
+          tgt.target = target;
+          if ( iscall && !func_does_return(target) )
+            flow = false;
         }
         else
         {
-          ndx2 = iscall ? 2 : 1;
-          if ( !iscall && !brins.cond )
-            flow = false;
+          tgt.type = iscall ? tgtinfo_t::IND_CALL : tgtinfo_t::IND_BRANCH;
         }
-        get_tms_node().altset_ea(insn.ea, ndx2);
-
-        // add offsets to the commands setting up return address
-        if ( iscall && !ci.is_addkpc() )
-        {
-          if ( !is_off0(get_flags(ci.mvk)) )
-            op_offset(ci.mvk, 0, REF_LOW16, ci.next, brins.cs, 0);
-          if ( !is_off0(get_flags(ci.mvkh)) )
-            op_offset(ci.mvkh, 0, REF_HIGH16, ci.next, brins.cs, 0);
-        }
-        // analyze possible call parameters
-        analyzeMvkMvkhOffsets(insn, insn.ea + insn.size);
+        if ( !iscall )
+          flow = false;
+        tgt.save_to_idb(*this, insn.ea);
+        if ( iscall )
+          dcs_tms6::set_pair_offsets(ret);
         break;
       }
 
@@ -662,10 +413,46 @@ int idaapi emu(const insn_t &insn)
       if ( is_bnop )
         break;
     }
-    process_dp_instr(insn.ea);
   }
 
-  flags_t F = get_flags(insn.ea);
+  // Analyze complete execute packets: parallel members can set pointers too.
+  if ( (insn.cflags & aux_para) == 0 && insn.itype != TMS6_fphead )
+  {
+    qvector<insn_t> packet;
+    if ( dcs_tms6::read_packet(dcs_tms6::packet_start(insn.ea), &packet) )
+    {
+      for ( const insn_t &member : packet )
+      {
+        if ( member.itype == TMS6_mvkh && member.Op2.type == o_reg )
+        {
+          dcs_tms6::constant_t value;
+          if ( dcs_tms6::find_constant(insn.ea + insn.size, member.Op2.reg, &value,
+                                      0, 40, dcs_tms6::packet_branch(packet), insn.ea) )
+            dcs_tms6::set_pair_offsets(value);
+        }
+      }
+    }
+  }
+  // DP loads/stores are analyzed for EVERY instruction, including parallel
+  // members. Explicit DP settings take precedence over tracked B14 values.
+  bool dp_operand = false;
+  for ( const op_t &op : insn.ops )
+    dp_operand |= dcs_tms6::dp_displacement(op);
+  if ( dp_operand )
+  {
+    ea_t base = dp_base;
+    if ( base == BADADDR )
+    {
+      dcs_tms6::constant_t value;
+      if ( dcs_tms6::find_constant(insn.ea, rB14, &value) )
+        base = value.value;
+      else if ( (idpflags & IDP_DP_BSS) != 0 )
+        base = dcs_tms6::bss_base();
+    }
+    dcs_tms6::set_dp_offset(insn, base);
+  }
+
+  flags64_t F = get_flags(insn.ea);
   if ( Feature & CF_USE1 ) handle_operand(insn, insn.Op1, F, true);
   if ( Feature & CF_USE2 ) handle_operand(insn, insn.Op2, F, true);
   if ( Feature & CF_USE3 ) handle_operand(insn, insn.Op3, F, true);
@@ -683,7 +470,9 @@ int idaapi emu(const insn_t &insn)
 int idaapi is_align_insn(ea_t ea)
 {
   insn_t insn;
-  decode_insn(&insn, ea);
+  if ( decode_insn(&insn, ea) <= 0 )
+    return 0;
+
   switch ( insn.itype )
   {
     case TMS6_mv:

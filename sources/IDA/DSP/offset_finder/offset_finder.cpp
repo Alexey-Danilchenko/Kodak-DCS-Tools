@@ -33,143 +33,12 @@
 #include <loader.hpp>
 #include <segment.hpp>
 
-#include <set>
-
-//--------------------------------------------------------------------------
-#define BIT1  0x2
-#define regB0 0x20
-
-inline bool is_tms6_mvk_mvkh(uint32 code)
-{
-    return (code & 0x7CL) == 0x28
-           || (code & 0x7CL) == 0x68
-           || (code & 0x3EFFCL) == 0xA358
-           || (code & 0x7C1FFCL) == 0x40;
-}
-
-inline int get_dst_reg(uint32 code)
-{
-    return (code & BIT1) ? ((int(code >> 23) & 0x1F) + regB0)
-                         : (int(code >> 23) & 0x1F);
-}
-
-inline uint16 get_mvk_op(uint32 code)
-{
-    return ((code & 0x3EFFCL)==0xA358)
-                ? uint16(code>>18) & 0x1F
-                : (((code & 0x7C1FFCL)==0x40)
-                        ? uint16(code>>13) & 0x1F
-                        : uint16(code >> 7));
-}
-
-inline bool isLoadToReg(uint32 code, int reg)
-{
-    if ((code & 0x17C) == 0x134 ||   // LDNW
-        (code & 0x17C) == 0x64  ||   // LDW
-        (code & 0x7C)  == 0x6C)      // LDW with 15bit offset
-        return get_dst_reg(code) == reg;
-
-    return false;
-}
-
-
-//----------------------------------------------------------------------
-
-struct reg32k_set_info
-{
-    ea_t mvk;
-    uint16 mvkOp;
-    ea_t mvkh;
-    uint16 mvkhOp;
-    int reg;
-    bool regOverloaded;
-
-    reg32k_set_info() : mvk(BADADDR), mvkh(BADADDR), reg(-1), mvkOp(0), mvkhOp(0), regOverloaded(false) {}
-    void init() { mvk = BADADDR; mvkh = BADADDR;  reg = -1;  mvkOp = 0; mvkhOp = 0; regOverloaded = false; }
-    bool found_address(void) { return mvk != BADADDR && mvkh != BADADDR; }
-    void test(ea_t ea, uint32 code);
-    bool set(ea_t ea, uint32 code);
-    bool searchFinished() { return  regOverloaded || found_address(); }
-    ea_t get_address() { return found_address() ? (uint32)mvkOp | (uint32)(mvkhOp<<16) : BADADDR; }
-};
-
-void reg32k_set_info::test(ea_t ea, uint32 code)
-{
-    if (isLoadToReg(code, reg))
-        regOverloaded = true;
-    else if (is_tms6_mvk_mvkh(code))
-    {
-        int mvk_reg = get_dst_reg(code);
-
-        if ((code & 0x7CL) == 0x28      ||   // MVK.S
-            (code & 0x3EFFCL) == 0xA358 ||   // MVK.L
-            (code & 0x7C1FFCL) == 0x40)      // MVK.D
-        {
-            if (mvk == BADADDR)
-            {
-                if (reg==-1 || reg == mvk_reg)
-                {
-                    reg = mvk_reg;
-                    mvk = ea;
-                    mvkOp = get_mvk_op(code);
-                }
-            }
-            else if (reg == mvk_reg)
-                regOverloaded = true;
-        }
-        else if ((code & 0x7CL) == 0x68)  // MVKH.S
-        {
-            if (mvkh == BADADDR)
-            {
-                if (reg==-1 || reg == mvk_reg)
-                {
-                    reg  = mvk_reg;
-                    mvkh = ea;
-                    mvkhOp = get_mvk_op(code);
-                }
-            }
-            else if (reg == mvk_reg)
-                regOverloaded = true;
-        }
-    }
-}
-
-// for the manual mode - does not check the register (trusts user to select
-// matching offsets) since a register could be moved
-bool reg32k_set_info::set(ea_t ea, uint32 code)
-{
-    bool wasSet = false;
-
-    if (is_tms6_mvk_mvkh(code))
-    {
-        if ((code & 0x7CL) == 0x28      ||   // MVK.S
-            (code & 0x3EFFCL) == 0xA358  ||  // MVK.L
-            (code & 0x7C1FFCL) == 0x40)      // MVK.D
-        {
-            // if overriding already set register - reinit. the data
-            if (mvk != BADADDR)
-                init();
-            mvk = ea;
-            mvkOp = get_mvk_op(code);
-            wasSet = true;
-        }
-        else if ((code & 0x7CL) == 0x68)  // MVKH.S
-        {
-            // if overriding already set register - reinit. the data
-            if (mvkh != BADADDR)
-                init();
-            mvkh = ea;
-            mvkhOp = get_mvk_op(code);
-            wasSet = true;
-        }
-    }
-
-    return wasSet;
-}
+#include <allins.hpp>
+#include "../tms6_analysis.hpp"
 
 struct offset_finder_plugin_t : public plugmod_t
 {
-    reg32k_set_info manualRegInfo;
+    dcs_tms6::constant_t manual;
     void run_manual();
     bool idaapi run(size_t param) override;
 };
@@ -182,243 +51,149 @@ plugmod_t *idaapi init()
 //--------------------------------------------------------------------------
 void offset_finder_plugin_t::run_manual()
 {
-
-    // get screen selection
-    ea_t curEa = get_screen_ea();
-
-    if (is_spec_ea(curEa) || !is_code(get_flags(curEa)))
+    ea_t ea = get_screen_ea();
+    insn_t insn;
+    if (!is_code(get_flags(ea)) || decode_insn(&insn, ea) <= 0
+        || insn.Op1.type != o_imm
+        || (insn.itype != TMS6_mvk && insn.itype != TMS6_mvkh))
     {
-        msg("No code found at address %a\n", curEa);
+        manual = dcs_tms6::constant_t();
+        msg("Select an MVK or MVKH instruction; saved pair reset.\n");
         return;
     }
 
-    if (manualRegInfo.set(curEa, get_dword(curEa)))
+    // Manual mode intentionally permits different registers and predicates:
+    // selecting the two halves is an explicit user request.
+    if (insn.itype == TMS6_mvk)
     {
-        if (manualRegInfo.mvk == BADADDR)
-        {
-            msg("Saved high 16 bit of offset (MVKH instruction) from %a. "
-                "Now please select matching MVK instruction\n", curEa);
-        }
-        else if (manualRegInfo.mvkh == BADADDR)
-        {
-            msg("Saved low 16 bit of offset (MVK instruction) from %a. "
-                "Now please select matching MVKH instruction\n", curEa);
-        }
-        else
-        {
-            msg("Calculated offset %a and stored it in MVK at %a\n",
-                manualRegInfo.get_address(), manualRegInfo.mvk);
-
-            // add offset results
-            // if (!is_off0(get_flags(manualRegInfo.mvk)))
-            op_offset(manualRegInfo.mvk, 0, REF_LOW16, manualRegInfo.get_address());
-
-            manualRegInfo.init();
-        }
+        if (manual.low != BADADDR)
+            manual = dcs_tms6::constant_t();
+        manual.low = ea;
+        manual.value = (manual.value & 0xFFFF0000) | (uint32(insn.Op1.value) & 0xFFFF);
     }
     else
     {
-        // wrong instruction
-        manualRegInfo.init();
-        msg("Selected instruction at %a is no MVK/MVKH - resetting\n", curEa);
-        return;
+        if (manual.high != BADADDR)
+            manual = dcs_tms6::constant_t();
+        manual.high = ea;
+        manual.value = (manual.value & 0xFFFF) | (uint32(insn.Op1.value) & 0xFFFF0000);
+    }
+    if (manual.pair())
+    {
+        if (dcs_tms6::set_pair_offsets(manual, true))
+            msg("Set MVK/MVKH references to %a.\n", ea_t(manual.value));
+        else
+            msg("Cannot set pair references: target %a is unmapped or invalid.\n", ea_t(manual.value));
+        manual = dcs_tms6::constant_t();
+    }
+    else
+    {
+        msg("Saved %s half at %a; select the matching %s instruction.\n",
+            manual.low == BADADDR ? "high" : "low", ea,
+            manual.low == BADADDR ? "MVK" : "MVKH");
     }
 }
 
 //--------------------------------------------------------------------------
 void run_auto()
 {
-    ea_t start;
-    ea_t finish;
-
-    if (!read_range_selection(nullptr, &start, &finish))
+    ea_t start, finish;
+    rangeset_t ranges;
+    if (read_range_selection(nullptr, &start, &finish))
     {
-        func_t* func = get_func(get_screen_ea());
-        if (!func)
-        {
-            msg("No function found at address %a\n", get_screen_ea());
-            return;
-        }
-        start = func->start_ea;
-        finish = func->end_ea;
+        ranges.add(start, finish);
     }
-
-    if (is_spec_ea(start))
+    else if (get_func_ranges_ea(&ranges, get_screen_ea()) == BADADDR)
     {
-        msg("No code found at address %a\n", start);
+        msg("No function found at %a.\n", get_screen_ea());
         return;
     }
 
-    ea_t ea = start;
-
-    std::set<ea_t> processed;
-
-    while (!is_spec_ea(ea) && ea != BADADDR
-           && ea<finish && is_code(get_flags(ea)))
+    size_t pairs = 0;
+    for (const range_t &range : ranges)
     {
-        if (processed.find(ea) == processed.end() && is_tms6_mvk_mvkh(get_dword(ea)))
+        start = range.start_ea;
+        finish = range.end_ea;
+        for (ea_t ea = start; ea != BADADDR && ea < finish; ea = next_head(ea, finish))
         {
-            // first mvk
-            reg32k_set_info reg;
-
-            ea_t mvkEA = ea;
-            while (!is_spec_ea(mvkEA) && mvkEA != BADADDR
-                   && mvkEA<finish && is_code(get_flags(mvkEA))
-                   && !reg.searchFinished())
-            {
-                reg.test(mvkEA, get_dword(mvkEA));
-                if (reg.found_address())
-                {
-                    processed.insert(mvkEA);
-
-                    // add offset results
-                    //if (!is_off0(get_flags(reg.mvk)))
-                        op_offset(reg.mvk, 0, REF_LOW16, reg.get_address());
-                    if (!is_off0(get_flags(reg.mvkh)))
-                        op_offset(reg.mvkh, 0, REF_HIGH16, reg.get_address());
-
-                    break;
-                }
-                mvkEA = next_not_tail(mvkEA);
-            }
+            if (user_cancelled())
+                return;
+            insn_t insn;
+            if (!is_code(get_flags(ea)) || decode_insn(&insn, ea) <= 0
+                || insn.itype != TMS6_mvkh || insn.Op2.type != o_reg)
+                continue;
+            qvector<insn_t> packet;
+            if (!dcs_tms6::read_packet(dcs_tms6::packet_start(ea), &packet))
+                continue;
+            ea_t end = packet.back().ea + packet.back().size;
+            if (end > finish)
+                continue;
+            dcs_tms6::constant_t value;
+            // The selection/function bounds are hard limits. No raw 32-bit opcode
+            // assumptions: this also supports the SDK's compact instruction forms.
+            if (dcs_tms6::find_constant(end, insn.Op2.reg, &value, start, 256,
+                                        dcs_tms6::packet_branch(packet), ea)
+                && value.high == ea && dcs_tms6::set_pair_offsets(value))
+                ++pairs;
         }
-
-        ea = next_not_tail(ea);
     }
+    msg("MVK/MVKH analysis: updated %" FMT_Z " pairs.\n", pairs);
 }
 
 //--------------------------------------------------------------------------
 void run_dp_mode()
 {
-    static uint32 bssEA = 0;
-    if (bssEA==0)
+    ea_t ea = get_screen_ea();
+    insn_t insn;
+    if (!is_code(get_flags(ea)) || decode_insn(&insn, ea) <= 0)
     {
-        segment_t *bssSegm = get_segm_by_name(".bss");
-        if (!bssSegm)
-            // try one modified ny DCS loader
-            bssSegm = get_segm_by_name(".bss_");
-        if (bssSegm)
-            bssEA = (uint32)bssSegm->start_ea;
-    }
-
-    if (bssEA==0)
-    {
-        msg("No .BSS offset found! This mode only works with Kodak DSP loader.\n");
+        msg("No code found at %a.\n", ea);
         return;
     }
-
-    // main functionality
-
-    // get screen selection
-    ea_t curEa = get_screen_ea();
-
-    if (is_spec_ea(curEa) || !is_code(get_flags(curEa)))
+    dcs_tms6::constant_t value;
+    ea_t base = dcs_tms6::find_constant(ea, dcs_tms6::b14, &value)
+              ? ea_t(value.value) : dcs_tms6::bss_base();
+    if (base == BADADDR)
     {
-        msg("No code found at address %a\n", curEa);
+        msg("No B14 value or .bss/.bss_ segment found.\n");
         return;
     }
-
-    uint32 code = get_dword(curEa);
-    if ((code & 0x7CL) == 0x28)
+    bool changed;
+    if (insn.itype == TMS6_mvk && insn.Op1.type == o_imm)
     {
-        // mvk - calculate DP address
-        uint32 address = bssEA + get_mvk_op(code);
-
-        // add offset results
-        op_offset(curEa, 0, REF_LOW16, address, bssEA);
-
-        msg("Set offset for MVK instruction at %a to .BSS address %X\n", curEa, address);
+        ea_t target = uint32(base + insn.Op1.value);
+        changed = is_mapped(target) && op_offset(ea, 0, REF_LOW16, target, base);
     }
     else
     {
-        uint32 offset = (code >>8) & 0x7FFF;
-        uint32 address = bssEA;
-        switch (code & 0xFC)
-        {
-            case 0xC:
-                // LDHU
-            case 0x4C:
-                // LDH
-                address += (offset<<1);
-                op_offset(curEa, 0, REF_LOW16, address, bssEA);
-                msg("Set offset for LDH(U) instruction at %a to .BSS address %X\n", curEa, address);
-                break;
-
-            case 0x1C:
-                // LDBU
-            case 0x2C:
-                // LDB
-                address += offset;
-                op_offset(curEa, 0, REF_LOW16, address, bssEA);
-                msg("Set offset for LDB(U) instruction at %a to .BSS address %X\n", curEa, address);
-                break;
-
-            case 0x6C:
-                // LDW
-                address += (offset<<2);
-                op_offset(curEa, 0, REF_LOW16, address, bssEA);
-                msg("Set offset for LDW instruction at %a to .BSS address %X\n", curEa, address);
-                break;
-
-            case 0x3C:
-                // STB
-                address += offset;
-                op_offset(curEa, 1, REF_LOW16, address, bssEA);
-                msg("Set offset for STB instruction at %a to .BSS address %X\n", curEa, address);
-                break;
-
-            case 0x5C:
-                // STH
-                address += (offset<<1);
-                op_offset(curEa, 1, REF_LOW16, address, bssEA);
-                msg("Set offset for STH instruction at %a to .BSS address %X\n", curEa, address);
-                break;
-
-            case 0x7C:
-                // STW
-                address += (offset<<2);
-                op_offset(curEa, 1, REF_LOW16, address, bssEA);
-                msg("Set offset for STW instruction at %a to .BSS address %X\n", curEa, address);
-                break;
-        }
+        changed = dcs_tms6::set_dp_offset(insn, base, true);
     }
+    msg(changed ? "Set DP reference at %a.\n"
+                : "No supported B14 displacement or mapped target at %a.\n", ea);
 }
 
 //--------------------------------------------------------------------------
 bool idaapi offset_finder_plugin_t::run(size_t param)
 {
-    if (param == 0)
+    switch (param)
     {
-        run_auto();
+        case 0: run_auto(); break;
+        case 1: run_manual(); break;
+        case 2: run_dp_mode(); break;
+        default: return false;
     }
-    else if (param == 1)
-    {
-        run_manual();
-    }
-    else if (param == 2)
-    {
-        run_dp_mode();
-    }
-
     return true;
 }
 
 char comment[] = "MVK/MVKH address finder";
 char help[] =
-        "For TMS320C6xxx CPU searches for instruction pairs like\n"
-        "\n"
-        "       MVK  value16_1, B4\n"
-        "       MVKH value16_2, B4\n"
-        "\n"
-        "builds up a 32 bit data reference and substitutes the value_16\n"
-        "operands in instructions with a real reference. It is applied\n"
-        "to selected block or a function (for a single selected command)\n"
-        "\n"
-        "Also if invoked with shortcut can populate references to data when\n"
-        "DP addressing mode is used (offsets against .BSS segment pointed to\n"
-        "by DP register (B14)). This will only work in conjunction with \n"
-        "Kodak DSP binary loader\n";
-
+        "C6000 MVK/MVKH reference finder.\n"
+        "Mode 0 scans the selection or all function chunks. It uses decoded\n"
+        "instructions and stops at clobbers, ambiguous writes and flow joins.\n"
+        "Existing offsets, enums and forced operands are preserved.\n"
+        "Mode 1 explicitly selects two halves (registers may differ).\n"
+        "Mode 2 sets a selected DP-relative reference using a tracked B14\n"
+        "value, falling back to .bss/.bss_ for Kodak firmware. SP is excluded.\n";
 
 char name[] = "MVK/MVKH address finder";
 char hotkey[] = "F10";

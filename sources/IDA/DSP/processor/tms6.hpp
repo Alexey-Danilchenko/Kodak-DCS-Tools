@@ -13,8 +13,111 @@
 #ifndef _TMS6_HPP
 #define _TMS6_HPP
 
-#include "idaidp.hpp"
+#include <idaidp.hpp>
 #include "ins.hpp"
+
+#define PROCMOD_NAME            tms6
+#define PROCMOD_NODE_NAME       "$ tms"
+
+//-------------------------------------------------------------------------
+DECLARE_PROC_LISTENER(idb_listener_t, struct tms6_t);
+
+//--------------------------------------------------------------------------
+// Automatically scale offsets
+// e.g. STB .D1 A2, *A5++(4) is displayed as STB .D1 A2, *A5++[2]
+#define IDP_SCALE_OFFSETS 0x0001
+#define IDP_DP_BSS        0x0002
+#define IDP_DP_BASE       0x0004
+
+//--------------------------------------------------------------------------
+struct tmsinsn_t;
+struct tms6_t : public procmod_t
+{
+  // altval(-1):    idpflags
+  // supval(ea):    branch/call info, see tgtinfo_t
+  netnode helper;
+  idb_listener_t idb_listener = idb_listener_t(*this);
+  bool flow = false;
+  ushort idpflags = IDP_SCALE_OFFSETS;
+  ea_t dp_base = BADADDR; // altval(-2), valid when IDP_DP_BASE is set
+
+  ssize_t idaapi on_event(ssize_t msgid, va_list va);
+  int emu(const insn_t &insn);
+  void footer(outctx_t &ctx) const;
+  bool outspec(outctx_t &ctx, uchar stype) const;
+
+  void op_near(
+        const insn_t &insn,
+        op_t &x,
+        uint32 code,
+        int shift,
+        uval_t mask) const;
+  int make_op(
+        const insn_t &insn,
+        op_t &x,
+        uint32 code,
+        uchar optype,
+        int32 v,
+        bool isother) const;
+  void make_pseudo(insn_t &insn) const;
+  int table_insns(
+        insn_t &insn,
+        uint32 code,
+        const tmsinsn_t *tinsn,
+        bool isother) const;
+  int l_ops(insn_t &insn, uint32 code) const;
+  int m_ops(insn_t &insn, uint32 code) const;
+  int d_ops(insn_t &insn, uint32 code) const;
+  int handle_dx(insn_t &insn, const tmsinsn_t *table, uint32 code) const;
+  int dx_ops(insn_t &insn, uint32 code) const;
+  int dxc_ops(insn_t &insn, uint32 code) const;
+  int ld_common(insn_t &insn, uint32 code, bool use_bit8) const;
+  int ld15(insn_t &insn, uint32 code) const;
+  int ldbase(insn_t &insn, uint32 code) const;
+  int s_ops(insn_t &insn, uint32 code) const;
+  int addk(insn_t &insn, uint32 code) const;
+  int field_ops(insn_t &insn, uint32 code) const;
+  int mvk(insn_t &insn, uint32 code) const;
+  int bcond(insn_t &insn, uint32 code) const;
+  int nopred(insn_t &insn, uint32 code) const;
+  int ana(insn_t *_insn);
+  int ana_classic(insn_t *_insn) const;
+  int ana_compact(insn_t *_insn, uint32 fph);
+  void upgrade_tnode(const netnode &old_tnode);
+
+  bool should_scale_offsets() const
+  {
+    return (idpflags & IDP_SCALE_OFFSETS) != 0;
+  }
+  void load_from_idb()
+  {
+    idpflags = static_cast<ushort>(helper.altval(-1));
+    dp_base = (idpflags & IDP_DP_BASE) != 0 ? helper.altval(-2) : BADADDR;
+  }
+  void save_idpflags()
+  {
+    helper.altset(-1, idpflags);
+    helper.altset(-2, dp_base);
+  }
+  const char *set_idp_options(
+        const char *keyword,
+        int value_type,
+        const void * value,
+        bool idb_loaded);
+};
+extern int data_id;
+
+//-------------------------------------------------------------------------
+struct tgtinfo_t
+{
+  enum type_t { CALL, BRANCH, IND_CALL, IND_BRANCH };
+  type_t type;
+  ea_t target;
+  bool has_target() const { return type == CALL || type == BRANCH; }
+  const char *get_type_name() const;
+  void save_to_idb(tms6_t &pm, ea_t ea) const;
+  bool restore_from_idb(const tms6_t &pm, ea_t ea);
+};
 
 //---------------------------------
 // Functional units:
@@ -59,10 +162,17 @@ enum funit_t ENUM8BIT
 
 // o_phrase: the second register is held in secreg (specflag1)
 #define secreg          specflag1
+
 // o_phrase, o_displ: mode
 #define mode            specflag2
 
 #define src2            specflag2       // for field instructions
+
+#define quad_regpair    specflag3       // For quadruple reg-pairs
+                                        // B3:B2:B1:B0
+
+// scale factor for o_displ offset
+#define scale           specval
 
 //------------------------------------------------------------------
 #define funit           segpref            // Functional unit for insn
@@ -90,38 +200,38 @@ enum funit_t ENUM8BIT
 
 //------------------------------------------------------------------
 // Bit definitions. Just for convenience:
-#define BIT0    0x00000001L
-#define BIT1    0x00000002L
-#define BIT2    0x00000004L
-#define BIT3    0x00000008L
-#define BIT4    0x00000010L
-#define BIT5    0x00000020L
-#define BIT6    0x00000040L
-#define BIT7    0x00000080L
-#define BIT8    0x00000100L
-#define BIT9    0x00000200L
-#define BIT10   0x00000400L
-#define BIT11   0x00000800L
-#define BIT12   0x00001000L
-#define BIT13   0x00002000L
-#define BIT14   0x00004000L
-#define BIT15   0x00008000L
-#define BIT16   0x00010000L
-#define BIT17   0x00020000L
-#define BIT18   0x00040000L
-#define BIT19   0x00080000L
-#define BIT20   0x00100000L
-#define BIT21   0x00200000L
-#define BIT22   0x00400000L
-#define BIT23   0x00800000L
-#define BIT24   0x01000000L
-#define BIT25   0x02000000L
-#define BIT26   0x04000000L
-#define BIT27   0x08000000L
-#define BIT28   0x10000000L
-#define BIT29   0x20000000L
-#define BIT30   0x40000000L
-#define BIT31   0x80000000L
+#define BIT0    0x00000001
+#define BIT1    0x00000002
+#define BIT2    0x00000004
+#define BIT3    0x00000008
+#define BIT4    0x00000010
+#define BIT5    0x00000020
+#define BIT6    0x00000040
+#define BIT7    0x00000080
+#define BIT8    0x00000100
+#define BIT9    0x00000200
+#define BIT10   0x00000400
+#define BIT11   0x00000800
+#define BIT12   0x00001000
+#define BIT13   0x00002000
+#define BIT14   0x00004000
+#define BIT15   0x00008000
+#define BIT16   0x00010000
+#define BIT17   0x00020000
+#define BIT18   0x00040000
+#define BIT19   0x00080000
+#define BIT20   0x00100000
+#define BIT21   0x00200000
+#define BIT22   0x00400000
+#define BIT23   0x00800000
+#define BIT24   0x01000000
+#define BIT25   0x02000000
+#define BIT26   0x04000000
+#define BIT27   0x08000000
+#define BIT28   0x10000000
+#define BIT29   0x20000000
+#define BIT30   0x40000000
+#define BIT31   0x80000000
 
 //------------------------------------------------------------------
 enum RegNo ENUM8BIT
@@ -176,23 +286,67 @@ inline bool is_mvk_scst16_form(ea_t ea)
 }
 
 //------------------------------------------------------------------
+inline ea_t get_fph_pos(ea_t ea)
+{
+  return (ea & ~31) + 28;
+}
+
+//------------------------------------------------------------------
+inline bool is_fph(ea_t addr, uint32 data)
+{
+  return addr == get_fph_pos(addr) && (data & 0xf0000000) == 0xe0000000;
+}
+
+//------------------------------------------------------------------
+inline bool get_fph(uint32 *out_fph, ea_t fph_pos)
+{
+  uint32 fph = get_dword(fph_pos);
+  if ( out_fph )
+    *out_fph = fph;
+
+  return is_fph(fph_pos, fph);
+}
+
+//------------------------------------------------------------------
+inline int get_word_pos(ea_t ea, bool align16)
+{
+  return (ea & 31) >> (align16 ? 1 : 2);
+}
+
+//------------------------------------------------------------------
+inline bool fph_is_compact_insn(uint32 fph, int layout_pos)
+{
+  return fph & (1 << (21 + layout_pos));
+}
+
+//------------------------------------------------------------------
+inline bool fph_has_pbit(uint32 fph, int layout_pos)
+{
+  return fph & (1 << layout_pos);
+}
+
+//------------------------------------------------------------------
+inline int fph_layout_pos(uint32 fph, ea_t ea)
+{
+  int full_insn_pos = get_word_pos(ea, false);
+  return fph_is_compact_insn(fph, full_insn_pos) ? get_word_pos(ea, true) : full_insn_pos;
+}
+
+//------------------------------------------------------------------
+//
+//------------------------------------------------------------------
 void idaapi header(outctx_t &ctx);
-void idaapi footer(outctx_t &ctx);
 
-void idaapi segstart(outctx_t &ctx, segment_t *seg);
-void idaapi segend(outctx_t &ctx, segment_t *seg);
+void idaapi segstart(outctx_t &ctx, ea_t seg_ea);
 
-bool idaapi outspec(outctx_t &ctx, uchar segtype);
 void idaapi data(outctx_t &ctx, bool analyze_only);
 
 int  idaapi ana(insn_t *insn);
-int  idaapi emu(const insn_t &insn);
 
 int  idaapi is_align_insn(ea_t ea);
 
-ea_t find_first_insn_in_packet(ea_t ea);
+bool idaapi is_first_insn_of_exec_packet(ea_t ea, bool prev = false);
 
-netnode &get_tms_node();
-uint32 &get_tms_bss_base();
+ea_t idaapi get_start_of_exec_packet(ea_t ea);
 
 #endif // _TMS6_HPP
