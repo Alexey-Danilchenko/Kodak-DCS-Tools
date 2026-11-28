@@ -1,6 +1,6 @@
 /*
     ifutils.cpp - Imager File inspection utility for Kodak imager files
-                  (.IF, .IXF, .IPF, .ITF) bundled with imagers or within 
+                  (.IF, .IXF, .IPF, .ITF) bundled with imagers or within
                   firmware.
 
     Copyright 2013 Alexey Danilchenko
@@ -24,17 +24,15 @@
 #define _CRT_SECURE_NO_WARNINGS
 
 #include <string.h>
-#include <io.h>
-#include <fcntl.h>
 #include <stdlib.h>
 #include <stdio.h>
 #include <ctype.h>
-#include <share.h>
 #include <set>
 #include <vector>
 
 #include "dcs_common.h"
 #include "dcs_tiff_tags.h"
+#include "dcs_file_io.h"
 #include "ifutils.h"
 
 bool doList = false;
@@ -56,92 +54,63 @@ typedef std::vector<TDefectEntry>::iterator TDefectIter;
 std::vector<uint16> comprTable2316;
 std::vector<uint16> expTable2317;
 
-const char* tiffTagDataTypeNames[] =
-{
-    "?",
-    "Byte",
-    "ASCII",
-    "Short",
-    "Long",
-    "Rational",
-    "Signed byte",
-    "Undefined",
-    "Signed short",
-    "Signed long",
-    "Signed rational",
-    "Float",
-    "Double"
-};
+const char *tiffTagDataTypeNames[] = {
+    "?",         "Byte",         "ASCII",       "Short",           "Long",  "Rational", "Signed byte",
+    "Undefined", "Signed short", "Signed long", "Signed rational", "Float", "Double"};
 
-
-const byte imagerTagTypeSize[] =
-{
-    0,
-    1,
-    1,
-    2,
-    4,
-    8,
-    1,
-    1,
-    2,
-    4,
-    8,
-    4,
-    8
-};
+const byte imagerTagTypeSize[] = {0, 1, 1, 2, 4, 8, 1, 1, 2, 4, 8, 4, 8};
 
 static char *ifFileName = 0;
 
 static char *updateFileName = 0;
 
-inline bool writeEndOfIF(FILE* file)
+inline bool writeEndOfIF(FILE *file)
 {
     uint32 empty = 0;
     return fwrite(&empty, 1, sizeof(uint32), file) == sizeof(uint32);
 }
 
-inline char* skipWhiteSpaces(char* str)
+inline char *skipWhiteSpaces(char *str)
 {
     while (*str && isspace(*str))
         str++;
-        
+
     return str;
 }
 
-inline char* fingNextChar(char* str, char c, char c2=0)
+inline char *fingNextChar(char *str, char c, char c2 = 0)
 {
-    while (*str && *str != c && (c2==0 || *str != c2))
+    while (*str && *str != c && (c2 == 0 || *str != c2))
         str++;
-        
+
     return str;
 }
 
 uint32 imagerCodeFromISO(uint32 iso)
 {
-    const uint16 IsoListLength = sizeof(isoList)/sizeof(uint32);
+    const uint16 IsoListLength = sizeof(isoList) / sizeof(uint32);
 
     uint32 isoBaseCode = 128;
-    for (uint16 count = 0; count<IsoListLength; count++)
-        if (isoList[count]>=iso)
-            return isoBaseCode+count;
+    for (uint16 count = 0; count < IsoListLength; count++)
+        if (isoList[count] >= iso)
+            return isoBaseCode + count;
 
     return isoBaseCode;
 }
 
 uint32 imagerISOFromCode(uint32 isoCode)
 {
-    const uint16 IsoListLength = sizeof(isoList)/sizeof(uint32);
+    const uint16 IsoListLength = sizeof(isoList) / sizeof(uint32);
 
     int32 isoIndex = isoCode - 128;
 
-    if (isoIndex>=0 && isoIndex<IsoListLength)
+    if (isoIndex >= 0 && isoIndex < IsoListLength)
         return isoList[isoIndex];
 
     return 0;
 }
 
-const char* getTagDataTypeName(uint32 dataType)
+const char *getTagDataTypeName(uint32 dataType)
 {
     if (dataType < sizeof(imagerTagTypeSize))
         return tiffTagDataTypeNames[dataType];
@@ -153,7 +122,7 @@ uint32 getTagDataSize(uint32 dataType, uint32 count)
 {
     if (dataType < sizeof(imagerTagTypeSize))
     {
-        return count*imagerTagTypeSize[dataType];
+        return count * imagerTagTypeSize[dataType];
     }
 
     return 0;
@@ -162,171 +131,159 @@ uint32 getTagDataSize(uint32 dataType, uint32 count)
 void listTag(uint16 tiffTag, uint16 dataType, uint32 dataCount, uint32 dataOffset)
 {
     if (doPrint)
-        printf("Tag: %d (%X) : %s, Datatype: %s, Count: %u (%X), Offset: %X, Data:\n",
-               tiffTag,
-               tiffTag,
-               getTiffTagName(tiffTag),
-               getTagDataTypeName(dataType),
-               dataCount,
-               dataCount,
-               dataOffset);
+        printf("Tag: %d (%X) : %s, Datatype: %s, Count: %u (%X), Offset: %X, Data:\n", tiffTag, tiffTag,
+               getTiffTagName(tiffTag), getTagDataTypeName(dataType), dataCount, dataCount, dataOffset);
     else
-        printf("Tag: %5d (%4X) : %-40s, Datatype: %-15s, Count: %8u (%6X), Offset: %08X\n",
-               tiffTag,
-               tiffTag,
-               getTiffTagName(tiffTag),
-               getTagDataTypeName(dataType),
-               dataCount,
-               dataCount,
-               dataOffset);
+        printf("Tag: %5d (%4X) : %-40s, Datatype: %-15s, Count: %8u (%6X), Offset: %08X\n", tiffTag, tiffTag,
+               getTiffTagName(tiffTag), getTagDataTypeName(dataType), dataCount, dataCount, dataOffset);
 }
 
 void printfRational(uint32 n, uint32 d, bool isSigned)
 {
     uint32 uN = fromBigEndian(n);
     uint32 uD = fromBigEndian(d);
-    double val = isSigned? 0.0 : double(uN)/uD;
-    
+    double val = isSigned ? 0.0 : double(uN) / uD;
+
     if (isSigned)
     {
-        int32* iN = (int32*)&uN;
-        int32* iD = (int32*)&uD;
-        val = double(*iN)/(*iD);
+        int32 *iN = (int32 *)&uN;
+        int32 *iD = (int32 *)&uD;
+        val = double(*iN) / (*iD);
     }
     printf("%f", val);
 }
 
-void printfHexValue(bool alignData, uint16 dataType, void *data, uint32 index=0)
+void printfHexValue(bool alignData, uint16 dataType, void *data, uint32 index = 0)
 {
     static char str[20];
-    byte   *ptr8  = (byte*)data;
-    uint16 *ptr16 = (uint16*)data;
-    uint32 *ptr32 = (uint32*)data;
+    byte *ptr8 = (byte *)data;
+    uint16 *ptr16 = (uint16 *)data;
+    uint32 *ptr32 = (uint32 *)data;
     *str = 0;
     switch (dataType)
     {
-        case TIFF_BYTE:
-        case TIFF_UNDEFINED:
-        case TIFF_SBYTE:
-            if (*ptr8)
-                sprintf(str, "0x%hhX", ptr8[index]);
-            else
-                strcpy(str,"0");
-            if (alignData)
-                printf("%4s", str);
-            else
-                printf("%s", str);
-            break;
+    case TIFF_BYTE:
+    case TIFF_UNDEFINED:
+    case TIFF_SBYTE:
+        if (*ptr8)
+            snprintf(str, sizeof(str), "0x%hhX", ptr8[index]);
+        else
+            strcpy(str, "0");
+        if (alignData)
+            printf("%4s", str);
+        else
+            printf("%s", str);
+        break;
 
-        case TIFF_SHORT:
-        case TIFF_SSHORT:
-            if (*ptr16)
-                sprintf(str, "0x%hX", fromBigEndian16(ptr16[index]));
-            else
-                strcpy(str,"0");
-            if (alignData)
-                printf("%6s", str);
-            else
-                printf("%s", str);
-            break;
+    case TIFF_SHORT:
+    case TIFF_SSHORT:
+        if (*ptr16)
+            snprintf(str, sizeof(str), "0x%hX", fromBigEndian16(ptr16[index]));
+        else
+            strcpy(str, "0");
+        if (alignData)
+            printf("%6s", str);
+        else
+            printf("%s", str);
+        break;
 
-        case TIFF_LONG:
-        case TIFF_SLONG:
-            if (*ptr32)
-                sprintf(str, "0x%X", fromBigEndian(ptr32[index]));
-            else
-                strcpy(str,"0");
-            if (alignData)
-                printf("%10s", str);
-            else
-                printf("%s", str);
-            break;
+    case TIFF_LONG:
+    case TIFF_SLONG:
+        if (*ptr32)
+            snprintf(str, sizeof(str), "0x%X", fromBigEndian(ptr32[index]));
+        else
+            strcpy(str, "0");
+        if (alignData)
+            printf("%10s", str);
+        else
+            printf("%s", str);
+        break;
 
-        case TIFF_RATIONAL:
-        case TIFF_SRATIONAL:
-            if (doPrintRawRational)
-                printf("%X/%X", fromBigEndian(ptr32[index*2]), fromBigEndian(ptr32[index*2+1]));
-            else
-                printfRational(ptr32[index*2], ptr32[index*2+1], dataType==TIFF_SRATIONAL);
-            break;
+    case TIFF_RATIONAL:
+    case TIFF_SRATIONAL:
+        if (doPrintRawRational)
+            printf("%X/%X", fromBigEndian(ptr32[index * 2]), fromBigEndian(ptr32[index * 2 + 1]));
+        else
+            printfRational(ptr32[index * 2], ptr32[index * 2 + 1], dataType == TIFF_SRATIONAL);
+        break;
     }
 }
 
-void printfDecimalValue(bool alignData, uint16 dataType, void *data, uint32 index=0)
+void printfDecimalValue(bool alignData, uint16 dataType, void *data, uint32 index = 0)
 {
-    byte   *ptr8  = (byte*)data;
-    uint16 *ptr16 = (uint16*)data;
-    uint32 *ptr32 = (uint32*)data;
+    byte *ptr8 = (byte *)data;
+    uint16 *ptr16 = (uint16 *)data;
+    uint32 *ptr32 = (uint32 *)data;
     switch (dataType)
     {
-        case TIFF_BYTE:
-        case TIFF_UNDEFINED:
-            if (alignData)
-                printf("%3hhu", ptr8[index]);
-            else
-                printf("%hhu", ptr8[index]);
-            break;
+    case TIFF_BYTE:
+    case TIFF_UNDEFINED:
+        if (alignData)
+            printf("%3hhu", ptr8[index]);
+        else
+            printf("%hhu", ptr8[index]);
+        break;
 
-        case TIFF_SBYTE:
-            if (alignData)
-                printf("%4hhd", ptr8[index]);
-            else
-                printf("%hhd", ptr8[index]);
-            break;
+    case TIFF_SBYTE:
+        if (alignData)
+            printf("%4hhd", ptr8[index]);
+        else
+            printf("%hhd", ptr8[index]);
+        break;
 
-        case TIFF_SHORT:
-            if (alignData)
-                printf("%5hu", fromBigEndian16(ptr16[index]));
-            else
-                printf("%hu", fromBigEndian16(ptr16[index]));
-            break;
+    case TIFF_SHORT:
+        if (alignData)
+            printf("%5hu", fromBigEndian16(ptr16[index]));
+        else
+            printf("%hu", fromBigEndian16(ptr16[index]));
+        break;
 
-        case TIFF_SSHORT:
-            if (alignData)
-                printf("%6hd", fromBigEndian16(ptr16[index]));
-            else
-                printf("%hd", fromBigEndian16(ptr16[index]));
-            break;
+    case TIFF_SSHORT:
+        if (alignData)
+            printf("%6hd", fromBigEndian16(ptr16[index]));
+        else
+            printf("%hd", fromBigEndian16(ptr16[index]));
+        break;
 
-        case TIFF_LONG:
-            if (alignData)
-                printf("%10u", fromBigEndian(ptr32[index]));
-            else
-                printf("%u", fromBigEndian(ptr32[index]));
-            break;
+    case TIFF_LONG:
+        if (alignData)
+            printf("%10u", fromBigEndian(ptr32[index]));
+        else
+            printf("%u", fromBigEndian(ptr32[index]));
+        break;
 
-        case TIFF_SLONG:
-            if (alignData)
-                printf("%11d", fromBigEndian(ptr32[index]));
-            else
-                printf("%d", fromBigEndian(ptr32[index]));
-            break;
+    case TIFF_SLONG:
+        if (alignData)
+            printf("%11d", fromBigEndian(ptr32[index]));
+        else
+            printf("%d", fromBigEndian(ptr32[index]));
+        break;
 
-        case TIFF_RATIONAL:
-            if (doPrintRawRational)
-                printf("%u/%u", fromBigEndian(ptr32[index*2]), fromBigEndian(ptr32[index*2+1]));
-            else
-            {
-                double val = (double)fromBigEndian(ptr32[index*2]) / fromBigEndian(ptr32[index*2+1]);
-                printf("%f", val);
-            }
-            break;
+    case TIFF_RATIONAL:
+        if (doPrintRawRational)
+            printf("%u/%u", fromBigEndian(ptr32[index * 2]), fromBigEndian(ptr32[index * 2 + 1]));
+        else
+        {
+            double val = (double)fromBigEndian(ptr32[index * 2]) / fromBigEndian(ptr32[index * 2 + 1]);
+            printf("%f", val);
+        }
+        break;
 
-        case TIFF_SRATIONAL:
-            if (doPrintRawRational)
-                printf("%d/%d", fromBigEndian(ptr32[index*2]), fromBigEndian(ptr32[index*2+1]));
-            else
-                printfRational(ptr32[index*2], ptr32[index*2+1], dataType==TIFF_SRATIONAL);
-            break;
+    case TIFF_SRATIONAL:
+        if (doPrintRawRational)
+            printf("%d/%d", fromBigEndian(ptr32[index * 2]), fromBigEndian(ptr32[index * 2 + 1]));
+        else
+            printfRational(ptr32[index * 2], ptr32[index * 2 + 1], dataType == TIFF_SRATIONAL);
+        break;
     }
 }
 
-inline void printfHexValue(uint16 dataType, void *data, uint32 index=0)
+inline void printfHexValue(uint16 dataType, void *data, uint32 index = 0)
 {
     printfHexValue(true, dataType, data, index);
 }
 
-inline void printfDecimalValue(uint16 dataType, void *data, uint32 index=0)
+inline void printfDecimalValue(uint16 dataType, void *data, uint32 index = 0)
 {
     printfDecimalValue(true, dataType, data, index);
 }
@@ -334,14 +291,13 @@ inline void printfDecimalValue(uint16 dataType, void *data, uint32 index=0)
 void printConcealThresholdsTag2570(uint32 dataCount, void *data)
 {
     // DefectConcealThresTable printing
-    uint16 *shortsList = (uint16*)data;
+    uint16 *shortsList = (uint16 *)data;
     uint16 isoCodesCount = fromBigEndian16(*shortsList++);
-    TDefectConcealThresTableEntry* defConcEntry =
-        (TDefectConcealThresTableEntry*)shortsList;
+    TDefectConcealThresTableEntry *defConcEntry = (TDefectConcealThresTableEntry *)shortsList;
 
-    if (isoCodesCount>1)
+    if (isoCodesCount > 1)
     {
-        defConcEntry = (TDefectConcealThresTableEntry*)(shortsList+isoCodesCount);
+        defConcEntry = (TDefectConcealThresTableEntry *)(shortsList + isoCodesCount);
     }
 
     printf("    ISO codes count:");
@@ -350,12 +306,12 @@ void printConcealThresholdsTag2570(uint32 dataCount, void *data)
     else
         printfHexValue(false, TIFF_SHORT, data);
     printf("\n\n");
-    for (uint16 i=0; i<isoCodesCount; i++)
+    for (uint16 i = 0; i < isoCodesCount; i++)
     {
         uint16 isoCode = fromBigEndian16(shortsList[i]);
         if (i)
             printf(",\n\n");
-        if (isoCodesCount>1)
+        if (isoCodesCount > 1)
         {
             printf("    ISO=%d, ISO code=", imagerISOFromCode(isoCode));
             if (doDecimal)
@@ -366,7 +322,7 @@ void printConcealThresholdsTag2570(uint32 dataCount, void *data)
         }
         else
             printf("    All ISOs Defect Conceal Thresholds:\n        {");
-        
+
         printf("Threshold1=");
         if (doDecimal)
             printfDecimalValue(false, TIFF_SHORT, &(defConcEntry[i].defConThres1));
@@ -400,15 +356,15 @@ void printConcealThresholdsTag2570(uint32 dataCount, void *data)
 void printDefectList2311(uint32 dataCount, void *data)
 {
     // DefectList printing
-    byte *defList = (byte*)data;
+    byte *defList = (byte *)data;
     uint32 defectCount = dataCount / sizeof(TDefectEntry);
-	byte prevDefectType = -1;
+    byte prevDefectType = -1;
 
-    for (uint32 i=0; i<defectCount; i++)
+    for (uint32 i = 0; i < defectCount; i++)
     {
         if (doNative)
         {
-            TUncommonDefect* defectEntry = (TUncommonDefect*)defList;
+            TUncommonDefect *defectEntry = (TUncommonDefect *)defList;
 
             if (i)
                 if (prevDefectType != defectEntry->type)
@@ -429,24 +385,19 @@ void printDefectList2311(uint32 dataCount, void *data)
 
             printf("ISO=%d, ", imagerISOFromCode(defectEntry->isoCode));
 
-            printf("pos=%4hu, hOffsA=%3hhd, hOffsB=%3hhd, pos1=%4hu, vOffsA=%3hhd, vOffsB=%3hhd, recorrection=%3hhd, pos2=%4hu, reserve=%3hhd, vPos2=%4hu;",
-                   fromBigEndian16(defectEntry->position),
-                   defectEntry->hOffsetA,
-                   defectEntry->hOffsetB,
-                   fromBigEndian16(defectEntry->position1),
-                   defectEntry->vOffsetA,
-                   defectEntry->vOffsetB,
-                   defectEntry->recorrection,
-                   fromBigEndian16(defectEntry->position2),
-                   defectEntry->reserve,
+            printf("pos=%4hu, hOffsA=%3hhd, hOffsB=%3hhd, pos1=%4hu, vOffsA=%3hhd, vOffsB=%3hhd, recorrection=%3hhd, "
+                   "pos2=%4hu, reserve=%3hhd, vPos2=%4hu;",
+                   fromBigEndian16(defectEntry->position), defectEntry->hOffsetA, defectEntry->hOffsetB,
+                   fromBigEndian16(defectEntry->position1), defectEntry->vOffsetA, defectEntry->vOffsetB,
+                   defectEntry->recorrection, fromBigEndian16(defectEntry->position2), defectEntry->reserve,
                    fromBigEndian16(defectEntry->vPosition2));
-    
+
             // advance to the next element
             defList += sizeof(TUncommonDefect);
         }
         else
         {
-            TDefectEntry* defectEntry = (TDefectEntry*)defList;
+            TDefectEntry *defectEntry = (TDefectEntry *)defList;
 
             if (i)
                 if (prevDefectType != defectEntry->defectType)
@@ -470,73 +421,46 @@ void printDefectList2311(uint32 dataCount, void *data)
             if (defectEntry->defectType == D_POINT)
             {
                 printf("col=%hu, row=%hu, colOffs1=%hhd, rowOffs1=%hhd, colOffs2=%hhd, rowOffs2=%hhd;",
-                       fromBigEndian16(defectEntry->point.col),
-                       fromBigEndian16(defectEntry->point.row),
-                       defectEntry->point.colDelta1,
-                       defectEntry->point.rowDelta1,
-                       defectEntry->point.colDelta2,
+                       fromBigEndian16(defectEntry->point.col), fromBigEndian16(defectEntry->point.row),
+                       defectEntry->point.colDelta1, defectEntry->point.rowDelta1, defectEntry->point.colDelta2,
                        defectEntry->point.rowDelta2);
 
                 if (doPrintUnused)
                 {
-                    printf("   unknown: %hhd(0x%hhX),%hhd(0x%hhX),%hhu(0x%hhX)",
-                           (char)defectEntry->point.unknown[0],
-                           defectEntry->point.unknown[0],
-                           (char)defectEntry->point.unknown[1],
-                           defectEntry->point.unknown[1],
-                           defectEntry->point.unknown[2],
-                           defectEntry->point.unknown[2]);
-                    printf(", unused: 0x%hhX,0x%hhX,0x%hhX",
-                           defectEntry->point.unused[0],
-                           defectEntry->point.unused[1],
+                    printf("   unknown: %hhd(0x%hhX),%hhd(0x%hhX),%hhu(0x%hhX)", (char)defectEntry->point.unknown[0],
+                           defectEntry->point.unknown[0], (char)defectEntry->point.unknown[1],
+                           defectEntry->point.unknown[1], defectEntry->point.unknown[2], defectEntry->point.unknown[2]);
+                    printf(", unused: 0x%hhX,0x%hhX,0x%hhX", defectEntry->point.unused[0], defectEntry->point.unused[1],
                            defectEntry->point.unused[2]);
                 }
             }
             else if (defectEntry->defectType == D_ROW)
             {
-                printf("row=%hu, offs1=%hhd, offs2=%hhd, from=%hu, to=%hu;",
-                       fromBigEndian16(defectEntry->row.row),
-                       defectEntry->row.rowDelta1,
-                       defectEntry->row.rowDelta2,
-                       fromBigEndian16(defectEntry->row.firstCol),
-                       fromBigEndian16(defectEntry->row.lastCol));
+                printf("row=%hu, offs1=%hhd, offs2=%hhd, from=%hu, to=%hu;", fromBigEndian16(defectEntry->row.row),
+                       defectEntry->row.rowDelta1, defectEntry->row.rowDelta2,
+                       fromBigEndian16(defectEntry->row.firstCol), fromBigEndian16(defectEntry->row.lastCol));
 
                 if (doPrintUnused)
                 {
-                    printf("   unknown: %hhd(0x%hhX),%hhd(0x%hhX),%hhu(0x%hhX)",
-                           (char)defectEntry->row.unknown[0],
-                           defectEntry->row.unknown[0],
-                           (char)defectEntry->row.unknown[1],
-                           defectEntry->row.unknown[1],
-                           defectEntry->row.unknown[2],
-                           defectEntry->row.unknown[2]);
-                    printf(", unused: 0x%hhX,0x%hhX,0x%hhX",
-                           defectEntry->row.unused[0],
-                           defectEntry->row.unused[1],
+                    printf("   unknown: %hhd(0x%hhX),%hhd(0x%hhX),%hhu(0x%hhX)", (char)defectEntry->row.unknown[0],
+                           defectEntry->row.unknown[0], (char)defectEntry->row.unknown[1], defectEntry->row.unknown[1],
+                           defectEntry->row.unknown[2], defectEntry->row.unknown[2]);
+                    printf(", unused: 0x%hhX,0x%hhX,0x%hhX", defectEntry->row.unused[0], defectEntry->row.unused[1],
                            defectEntry->row.unused[2]);
                 }
             }
             else
             {
-                printf("col=%hu, offs1=%hhd, offs2=%hhd, from=%hu, to=%hu;",
-                       fromBigEndian16(defectEntry->col.col),
-                       defectEntry->col.colDelta1,
-                       defectEntry->col.colDelta2,
-                       fromBigEndian16(defectEntry->col.firstRow),
-                       fromBigEndian16(defectEntry->col.lastRow));
+                printf("col=%hu, offs1=%hhd, offs2=%hhd, from=%hu, to=%hu;", fromBigEndian16(defectEntry->col.col),
+                       defectEntry->col.colDelta1, defectEntry->col.colDelta2,
+                       fromBigEndian16(defectEntry->col.firstRow), fromBigEndian16(defectEntry->col.lastRow));
 
                 if (doPrintUnused)
                 {
-                    printf("   unknown: %hhd(0x%hhX),%hhd(0x%hhX),%hhu(0x%hhX)",
-                           (char)defectEntry->col.unknown[0],
-                           defectEntry->col.unknown[0],
-                           (char)defectEntry->col.unknown[1],
-                           defectEntry->col.unknown[1],
-                           defectEntry->col.unknown[2],
-                           defectEntry->col.unknown[2]);
-                    printf(", unused: 0x%hhX,0x%hhX,0x%hhX",
-                           defectEntry->col.unused[0],
-                           defectEntry->col.unused[1],
+                    printf("   unknown: %hhd(0x%hhX),%hhd(0x%hhX),%hhu(0x%hhX)", (char)defectEntry->col.unknown[0],
+                           defectEntry->col.unknown[0], (char)defectEntry->col.unknown[1], defectEntry->col.unknown[1],
+                           defectEntry->col.unknown[2], defectEntry->col.unknown[2]);
+                    printf(", unused: 0x%hhX,0x%hhX,0x%hhX", defectEntry->col.unused[0], defectEntry->col.unused[1],
                            defectEntry->col.unused[2]);
                 }
             }
@@ -551,13 +475,13 @@ void printDefectListPacked2312(uint32 dataCount, void *data)
 {
     // DefectListPacked printing
     byte valuesPerLine = 8;
-    uint16 *packedList = (uint16*)data;
+    uint16 *packedList = (uint16 *)data;
 
-    while (dataCount>0)
+    while (dataCount > 0)
     {
         // print entry for single ISO defects
-        TDefectListPackedEntry *defListPck = (TDefectListPackedEntry*)packedList;
-        uint16 isoCode    = fromBigEndian16(defListPck->isoCode);
+        TDefectListPackedEntry *defListPck = (TDefectListPackedEntry *)packedList;
+        uint16 isoCode = fromBigEndian16(defListPck->isoCode);
         uint16 pointCount = fromBigEndian16(defListPck->pointCount);
 
         printf("    ISO=%d, ISO code=", imagerISOFromCode(isoCode));
@@ -571,11 +495,11 @@ void printDefectListPacked2312(uint32 dataCount, void *data)
         else
             printfHexValue(false, TIFF_SHORT, &(defListPck->pointCount));
         printf(", Points (column, row):\n    {");
-        for (uint16 i=0; i<pointCount; i++)
+        for (uint16 i = 0; i < pointCount; i++)
         {
             if (i)
                 printf(", ");
-            if (!(i%valuesPerLine))
+            if (!(i % valuesPerLine))
                 printf("\n        ");
             printf("(");
             if (doDecimal)
@@ -591,9 +515,8 @@ void printDefectListPacked2312(uint32 dataCount, void *data)
         }
         printf("\n    }");
         uint32 processedDataCount =
-                   (sizeof(TDefectListPackedEntry)+sizeof(TDefectPoint)*pointCount)
-                                   / sizeof(uint16);
-        if (processedDataCount<dataCount)
+            (sizeof(TDefectListPackedEntry) + sizeof(TDefectPoint) * pointCount) / sizeof(uint16);
+        if (processedDataCount < dataCount)
         {
             packedList += processedDataCount;
             dataCount -= processedDataCount;
@@ -626,65 +549,60 @@ bool printKnownTag(uint16 tiffTag, uint32 dataCount, void *data)
         // DefectConcealThresTable printing
         success = true;
         printConcealThresholdsTag2570(dataCount, data);
-    }    
+    }
 
     return success;
 }
 
 void printTag(uint16 tiffTag, uint16 dataType, uint32 dataCount, byte *data)
 {
-    uint16 *ptr16 = (uint16*)data;
-    uint32 *ptr32 = (uint32*)data;
-    uint64 *ptr64 = (uint64*)data;
-	uint32 tmp32 = 0;
-	uint64 tmp64 = 0;
+    uint16 *ptr16 = (uint16 *)data;
+    uint32 *ptr32 = (uint32 *)data;
+    uint64 *ptr64 = (uint64 *)data;
+    uint32 tmp32 = 0;
+    uint64 tmp64 = 0;
     byte valuesPerLine = 16;
-	float* tmpFloat = (float*)&tmp32;
-	double* tmpDouble = (double*)&tmp64;
+    float *tmpFloat = (float *)&tmp32;
+    double *tmpDouble = (double *)&tmp64;
 
     if (dataType)
     {
-        if (dataType==TIFF_RATIONAL || dataType==TIFF_SRATIONAL ||
-            dataType==TIFF_FLOAT || dataType==TIFF_DOUBLE)
+        if (dataType == TIFF_RATIONAL || dataType == TIFF_SRATIONAL || dataType == TIFF_FLOAT ||
+            dataType == TIFF_DOUBLE)
             valuesPerLine = 8;
 
         if (!doList)
-            printf("Tag: %d (%X) : %s, Datatype: %s, Count: %u (%X), Data:\n",
-                   tiffTag,
-                   tiffTag,
-                   getTiffTagName(tiffTag),
-                   getTagDataTypeName(dataType),
-                   dataCount,
-                   dataCount);
+            printf("Tag: %d (%X) : %s, Datatype: %s, Count: %u (%X), Data:\n", tiffTag, tiffTag,
+                   getTiffTagName(tiffTag), getTagDataTypeName(dataType), dataCount, dataCount);
 
         printf("{\n");
         if (dataType == TIFF_ASCII)
             printf("     \"%s\"\n", data);
-        else 
+        else
         {
             bool printed = false;
-            
+
             if (doFormatKnown)
                 printed = printKnownTag(tiffTag, dataCount, data);
-                
+
             if (!printed)
             {
                 printf("     ");
-                for (uint32 i=0; i<dataCount; i++)
+                for (uint32 i = 0; i < dataCount; i++)
                 {
                     if (i)
                     {
                         printf(", ");
-                        if (!(i%valuesPerLine))
+                        if (!(i % valuesPerLine))
                             printf("\n     ");
                     }
 
-                    if (dataType==TIFF_FLOAT)
+                    if (dataType == TIFF_FLOAT)
                     {
                         tmp32 = fromBigEndian(ptr32[i]);
                         printf("%f", (double)(*tmpFloat));
                     }
-                    else if (dataType==TIFF_DOUBLE)
+                    else if (dataType == TIFF_DOUBLE)
                     {
                         tmp64 = fromBigEndian64(ptr64[i]);
                         printf("%f", *tmpDouble);
@@ -703,33 +621,22 @@ void printTag(uint16 tiffTag, uint16 dataType, uint32 dataCount, byte *data)
 
 uint32 FileSize(char *fileName)
 {
-    int arcHandle = 0;
-    if ((arcHandle = _open(fileName,_O_BINARY | _O_RDONLY))==-1)
-    {
-        return 0;
-    }
-    __int64 size64=_lseeki64(arcHandle,0,SEEK_END);
-
-    _close(arcHandle);
-
-    return (uint32)(size64 & 0xFFFFFFFF);
+    return dcsFileSize(fileName);
 }
 
-
-void processIfFile(byte* buf, uint32 size)
+void processIfFile(byte *buf, uint32 size)
 {
-    byte* end = buf + size;
-    TTiffTagEntry* tagData = (TTiffTagEntry*)buf;
+    byte *end = buf + size;
+    TTiffTagEntry *tagData = (TTiffTagEntry *)buf;
     uint32 tiffTag = fromBigEndian16(tagData->tiffTag);
 
-    while ((byte*)tagData < end && tiffTag && tiffTag != 0xFFFF)
+    while ((byte *)tagData < end && tiffTag && tiffTag != 0xFFFF)
     {
         uint32 dataOffset = fromBigEndian(tagData->dataOffset);
         uint16 dataType = fromBigEndian16(tagData->dataType);
         uint32 dataCount = fromBigEndian(tagData->dataCount);
 
-        if (tagNumbers.size() == 0 ||
-            (tagsExcluded && tagNumbers.find(tiffTag) == tagNumbers.end()) ||
+        if (tagNumbers.size() == 0 || (tagsExcluded && tagNumbers.find(tiffTag) == tagNumbers.end()) ||
             (!tagsExcluded && tagNumbers.find(tiffTag) != tagNumbers.end()))
         {
             if (doList)
@@ -738,12 +645,12 @@ void processIfFile(byte* buf, uint32 size)
                 printTag(tiffTag, dataType, dataCount, buf + dataOffset);
         }
 
-        if (buf + dataOffset != (((byte*)tagData) +  sizeof(TTiffTagEntry)))
+        if (buf + dataOffset != (((byte *)tagData) + sizeof(TTiffTagEntry)))
             break;
 
         // calculate offset for next tag
         dataOffset = (dataOffset + getTagDataSize(dataType, dataCount) + 1) & 0xFFFFFFFE;
-        tagData = (TTiffTagEntry*)(buf + dataOffset);
+        tagData = (TTiffTagEntry *)(buf + dataOffset);
         tiffTag = fromBigEndian16(tagData->tiffTag);
     }
 }
@@ -762,44 +669,45 @@ bool readUpdateFile()
     //
     bool result = false;
     FILE *file = 0;
-    char* updBuf = 0;
-	uint32 len = 0;
+    char *updBuf = 0;
+    uint32 len = 0;
 
     uint32 inSize = FileSize(updateFileName);
 
     if (inSize)
     {
-        if ((file = fopen(updateFileName,"rb"))==NULL)
+        if ((file = fopen(updateFileName, "rb")) == NULL)
         {
             return result;
         }
 
-        updBuf = new char[inSize+4];
-        memset(updBuf, 0, inSize+4);
-        len=(int)fread(updBuf, 1, inSize, file);
+        updBuf = new char[inSize + 4];
+        memset(updBuf, 0, inSize + 4);
+        len = (int)fread(updBuf, 1, inSize, file);
         fclose(file);
 
         if (inSize == len)
         {
-            char* startB = skipWhiteSpaces(updBuf);
+            char *startB = skipWhiteSpaces(updBuf);
             while (startB && *startB)
             {
                 uint32 tag = 0;
-                if (sscanf(startB, "%d ", &tag) == 1)
+                if (sscanf(startB, "%u ", &tag) == 1)
+                {
                     if (tag == 2311)
                     {
                         startB = fingNextChar(startB, '{');
                         if (*startB == '{')
                         {
-                            startB = skipWhiteSpaces(startB+1);
-                            while (*startB && *startB != ' }')
-                            {   
+                            startB = skipWhiteSpaces(startB + 1);
+                            while (*startB && *startB != '}')
+                            {
                                 TDefectEntry defect;
                                 char type[15];
                                 type[0] = 0;
                                 sscanf(startB, "%10s ", type);
                                 startB = fingNextChar(startB, ':');
-                                if (*startB) 
+                                if (*startB)
                                     startB++;
 
                                 if (strcmp(type, "row:") == 0)
@@ -810,14 +718,8 @@ bool readUpdateFile()
                                     int offs2 = 0;
                                     uint32 from = 0;
                                     uint32 to = 0;
-                                    if (sscanf(startB, 
-                                               " ISO=%u, row=%u, offs1=%d, offs2=%d, from=%u, to=%u;",
-                                               &isoCode,
-                                               &row,
-                                               &offs1,
-                                               &offs2,
-                                               &from,
-                                               &to) == 6)
+                                    if (sscanf(startB, " ISO=%u, row=%u, offs1=%d, offs2=%d, from=%u, to=%u;", &isoCode,
+                                               &row, &offs1, &offs2, &from, &to) == 6)
                                     {
                                         defect.defectType = D_ROW;
                                         defect.isoCode = (byte)imagerCodeFromISO(isoCode);
@@ -840,14 +742,8 @@ bool readUpdateFile()
                                     int offs2 = 0;
                                     uint32 from = 0;
                                     uint32 to = 0;
-                                    if (sscanf(startB, 
-                                               " ISO=%u, col=%u, offs1=%d, offs2=%d, from=%u, to=%u;",
-                                               &isoCode,
-                                               &col,
-                                               &offs1,
-                                               &offs2,
-                                               &from,
-                                               &to) == 6)
+                                    if (sscanf(startB, " ISO=%u, col=%u, offs1=%d, offs2=%d, from=%u, to=%u;", &isoCode,
+                                               &col, &offs1, &offs2, &from, &to) == 6)
                                     {
                                         defect.defectType = D_COLUMN;
                                         defect.isoCode = (byte)imagerCodeFromISO(isoCode);
@@ -871,14 +767,10 @@ bool readUpdateFile()
                                     int colDelta2 = 0;
                                     int rowDelta1 = 0;
                                     int rowDelta2 = 0;
-                                    if (sscanf(startB, 
-                                               " ISO=%u, col=%u, row=%u, colOffs1=%d, rowOffs1=%d, colOffs2=%d, rowOffs2=%d;",
-                                               &isoCode,
-                                               &col,
-                                               &row,
-                                               &colDelta1,
-                                               &rowDelta1,
-                                               &colDelta2,
+                                    if (sscanf(startB,
+                                               " ISO=%u, col=%u, row=%u, colOffs1=%d, rowOffs1=%d, colOffs2=%d, "
+                                               "rowOffs2=%d;",
+                                               &isoCode, &col, &row, &colDelta1, &rowDelta1, &colDelta2,
                                                &rowDelta2) == 7)
                                     {
                                         defect.defectType = D_POINT;
@@ -889,7 +781,7 @@ bool readUpdateFile()
                                         defect.point.rowDelta2 = (char)rowDelta2;
                                         defect.point.colDelta1 = (char)colDelta1;
                                         defect.point.colDelta2 = (char)colDelta2;
-                                        
+
                                         defectList.push_back(defect);
                                     }
                                     else
@@ -900,22 +792,22 @@ bool readUpdateFile()
 
                                 startB = fingNextChar(startB, ';');
                                 if (*startB)
-                                    startB = skipWhiteSpaces(startB+1);
+                                    startB = skipWhiteSpaces(startB + 1);
                             }
 
                             // final bracket
-                            if (*startB = '}')
+                            if (*startB == '}')
                                 result = true;
                         }
                     }
-                    else if (tag == 2316 || tag==2317)  
+                    else if (tag == 2316 || tag == 2317)
                     {
                         startB = fingNextChar(startB, '{');
                         if (*startB == '{')
                         {
-                            startB = skipWhiteSpaces(startB+1);
+                            startB = skipWhiteSpaces(startB + 1);
                             while (*startB && *startB != '}')
-                            {   
+                            {
                                 unsigned int value = 0;
                                 if (sscanf(startB, "%u", &value) == 1)
                                 {
@@ -929,23 +821,29 @@ bool readUpdateFile()
 
                                 startB = fingNextChar(startB, ',', '}');
                                 if (*startB && *startB != '}')
-                                    startB = skipWhiteSpaces(startB+1);
+                                    startB = skipWhiteSpaces(startB + 1);
                             }
                         }
                     }
-                
+                }
+
                 // final bracket
-                if (*startB = '}')
+                if (*startB == '}')
                 {
-                    startB = skipWhiteSpaces(startB+1);
+                    startB = skipWhiteSpaces(startB + 1);
                     result = true;
+                }
+                else
+                {
+                    result = false;
+                    break;
                 }
             }
         }
 
         delete[] updBuf;
     }
-    
+
     if (!result)
     {
         printf("Could not process update file: %s!\n\n", updateFileName);
@@ -954,12 +852,12 @@ bool readUpdateFile()
     return result;
 }
 
-bool writeDefectList(FILE* file, TTiffTagEntry* tagData, uint32 dataCount, byte* data, int32& bytesDelta)
+bool writeDefectList(FILE *file, TTiffTagEntry *tagData, uint32 dataCount, byte *data, int32 &bytesDelta)
 {
     bool result = false;
-    uint32 newSizeBytes = defectList.size()*sizeof(TDefectEntry);
+    uint32 newSizeBytes = defectList.size() * sizeof(TDefectEntry);
     uint32 oldSize = dataCount / sizeof(TDefectEntry);
-    
+
     // align new size;
     if (doAppend)
         newSizeBytes += dataCount;
@@ -971,14 +869,14 @@ bool writeDefectList(FILE* file, TTiffTagEntry* tagData, uint32 dataCount, byte*
 
     bytesDelta += newSizeBytes - dataCount;
 
-    byte* newBuf = new byte[newSizeBytes];
-    TDefectEntry* newDef = (TDefectEntry*)newBuf;
-    TDefectEntry* oldDef = (TDefectEntry*)data;
-    
+    byte *newBuf = new byte[newSizeBytes];
+    TDefectEntry *newDef = (TDefectEntry *)newBuf;
+    TDefectEntry *oldDef = (TDefectEntry *)data;
+
     // process all D_COLUMN
     uint32 oldPos = 0;
     uint32 newPos = 0;
-    while (doAppend && oldPos < oldSize && oldDef[oldPos].defectType==D_COLUMN)
+    while (doAppend && oldPos < oldSize && oldDef[oldPos].defectType == D_COLUMN)
     {
         newDef[newPos] = oldDef[oldPos];
         newPos++;
@@ -998,7 +896,7 @@ bool writeDefectList(FILE* file, TTiffTagEntry* tagData, uint32 dataCount, byte*
     }
 
     // process all D_POINT
-    while (doAppend && oldPos < oldSize && oldDef[oldPos].defectType==D_POINT)
+    while (doAppend && oldPos < oldSize && oldDef[oldPos].defectType == D_POINT)
     {
         newDef[newPos] = oldDef[oldPos];
         newPos++;
@@ -1016,9 +914,9 @@ bool writeDefectList(FILE* file, TTiffTagEntry* tagData, uint32 dataCount, byte*
         }
         it++;
     }
-    
+
     // process all D_POINT
-    while (doAppend && oldPos < oldSize && oldDef[oldPos].defectType==D_ROW)
+    while (doAppend && oldPos < oldSize && oldDef[oldPos].defectType == D_ROW)
     {
         newDef[newPos] = oldDef[oldPos];
         newPos++;
@@ -1043,40 +941,40 @@ bool writeDefectList(FILE* file, TTiffTagEntry* tagData, uint32 dataCount, byte*
             result = true;
 
     delete[] newBuf;
-    
+
     return result;
 }
 
-void processUpdate(byte* buf, uint32 size)
+void processUpdate(byte *buf, uint32 size)
 {
     if (readUpdateFile())
     {
         FILE *file = 0;
-        byte* end = buf + size;
-        TTiffTagEntry* tagData = (TTiffTagEntry*)buf;
+        byte *end = buf + size;
+        TTiffTagEntry *tagData = (TTiffTagEntry *)buf;
         uint32 tiffTag = fromBigEndian16(tagData->tiffTag);
         int32 bytesDelta = 0;
 
-        if ((file = fopen(ifFileName,"wb"))==NULL)
+        if ((file = fopen(ifFileName, "wb")) == NULL)
         {
             printf("Could not open file %s for writing!\n", ifFileName);
             return;
         }
 
-        while ((byte*)tagData < end && tiffTag && tiffTag != 0xFFFF)
+        while ((byte *)tagData < end && tiffTag && tiffTag != 0xFFFF)
         {
             uint32 dataOffset = fromBigEndian(tagData->dataOffset);
             uint16 dataType = fromBigEndian16(tagData->dataType);
             uint32 dataCount = fromBigEndian(tagData->dataCount);
 
-            if (buf + dataOffset != (((byte*)tagData) +  sizeof(TTiffTagEntry)))
+            if (buf + dataOffset != (((byte *)tagData) + sizeof(TTiffTagEntry)))
             {
                 printf("Invalid IF file format %s!\n", ifFileName);
                 break;
             }
 
             // preprocessing
-            if (tiffTag == 2316 && comprTable2316.size()>0)
+            if (tiffTag == 2316 && comprTable2316.size() > 0)
             {
                 // adjust offset
                 int oldSize = getTagDataSize(dataType, dataCount);
@@ -1088,17 +986,17 @@ void processUpdate(byte* buf, uint32 size)
                 {
                     printf("Cannot write to %s!\n", ifFileName);
                     break;
-                }                
-                
+                }
+
                 bytesDelta += newSize - oldSize;
 
                 if (fwrite(&(comprTable2316[0]), 1, newSize, file) != newSize)
                 {
                     printf("Cannot write to %s!\n", ifFileName);
                     break;
-                }                
+                }
             }
-            else if (tiffTag == 2317 && expTable2317.size()>0)
+            else if (tiffTag == 2317 && expTable2317.size() > 0)
             {
                 // adjust offset
                 int oldSize = getTagDataSize(dataType, dataCount);
@@ -1110,26 +1008,26 @@ void processUpdate(byte* buf, uint32 size)
                 {
                     printf("Cannot write to %s!\n", ifFileName);
                     break;
-                }                
-                
+                }
+
                 bytesDelta += newSize - oldSize;
 
                 if (fwrite(&(expTable2317[0]), 1, newSize, file) != newSize)
                 {
                     printf("Cannot write to %s!\n", ifFileName);
                     break;
-                }                
+                }
             }
             else if (tiffTag == 2310)
-            {   
+            {
                 // adjust the length
-                uint16 *ptr16 = (uint16*)(buf + dataOffset);
+                uint16 *ptr16 = (uint16 *)(buf + dataOffset);
                 if (doAppend)
-                    *ptr16 = toBigEndian16(fromBigEndian16(*ptr16)+defectList.size());
+                    *ptr16 = toBigEndian16(fromBigEndian16(*ptr16) + defectList.size());
                 else
                     *ptr16 = toBigEndian16(defectList.size());
             }
-            
+
             // only write the defects separately
             else if (tiffTag == 2311)
             {
@@ -1151,9 +1049,9 @@ void processUpdate(byte* buf, uint32 size)
                     break;
                 }
             }
-            
+
             dataOffset = (dataOffset + getTagDataSize(dataType, dataCount) + 1) & 0xFFFFFFFE;
-            tagData = (TTiffTagEntry*)(buf + dataOffset);
+            tagData = (TTiffTagEntry *)(buf + dataOffset);
             tiffTag = fromBigEndian16(tagData->tiffTag);
         }
 
@@ -1163,27 +1061,27 @@ void processUpdate(byte* buf, uint32 size)
     }
 }
 
-void processErase(byte* buf, uint32 size)
+void processErase(byte *buf, uint32 size)
 {
     FILE *file = 0;
-    byte* end = buf + size;
-    TTiffTagEntry* tagData = (TTiffTagEntry*)buf;
+    byte *end = buf + size;
+    TTiffTagEntry *tagData = (TTiffTagEntry *)buf;
     uint32 tiffTag = fromBigEndian16(tagData->tiffTag);
     int32 bytesDelta = 0;
 
-    if ((file = fopen(ifFileName,"wb"))==NULL)
+    if ((file = fopen(ifFileName, "wb")) == NULL)
     {
         printf("Could not open file %s for writing!\n", ifFileName);
         return;
     }
 
-    while ((byte*)tagData < end && tiffTag && tiffTag != 0xFFFF)
+    while ((byte *)tagData < end && tiffTag && tiffTag != 0xFFFF)
     {
         uint32 dataOffset = fromBigEndian(tagData->dataOffset);
         uint16 dataType = fromBigEndian16(tagData->dataType);
         uint32 dataCount = fromBigEndian(tagData->dataCount);
-            
-        if (buf + dataOffset != (((byte*)tagData) +  sizeof(TTiffTagEntry)))
+
+        if (buf + dataOffset != (((byte *)tagData) + sizeof(TTiffTagEntry)))
         {
             printf("Invalid IF file format %s!\n", ifFileName);
             break;
@@ -1207,9 +1105,9 @@ void processErase(byte* buf, uint32 size)
                 break;
             }
         }
-        
+
         dataOffset = (dataOffset + getTagDataSize(dataType, dataCount) + 1) & 0xFFFFFFFE;
-        tagData = (TTiffTagEntry*)(buf + dataOffset);
+        tagData = (TTiffTagEntry *)(buf + dataOffset);
         tiffTag = fromBigEndian16(tagData->tiffTag);
     }
     if (writeEndOfIF(file))
@@ -1218,10 +1116,10 @@ void processErase(byte* buf, uint32 size)
     fclose(file);
 }
 
-bool parseTags(char* tags)
+bool parseTags(char *tags)
 {
     bool success = true;
-    char* token = strtok(tags,",");
+    char *token = strtok(tags, ",");
     while (token != NULL)
     {
         uint16 tag = 0;
@@ -1230,7 +1128,7 @@ bool parseTags(char* tags)
             // in hex
             if (sscanf(token, "0x%hx-0x%hx", &tag, &tag2) == 2)
                 // add range
-                for (uint16 i=tag; i<=tag2; i++)
+                for (uint16 i = tag; i <= tag2; i++)
                     tagNumbers.insert(i);
             else if (sscanf(token, "0x%hx", &tag) == 1)
                 tagNumbers.insert(tag);
@@ -1240,17 +1138,17 @@ bool parseTags(char* tags)
             // in decimal
             if (sscanf(token, "%hu-%hu", &tag, &tag2) == 2)
                 // add range
-                for (uint16 i=tag; i<=tag2; i++)
+                for (uint16 i = tag; i <= tag2; i++)
                     tagNumbers.insert(i);
             else if (sscanf(token, "%hu", &tag) == 1)
                 tagNumbers.insert(tag);
             else
                 success = false;
 
-        token = strtok(NULL,",");
+        token = strtok(NULL, ",");
     }
 
-	return success;
+    return success;
 }
 
 inline void printHelp()
@@ -1273,7 +1171,8 @@ inline void printHelp()
                "The tags in a range can either be decimal or, if preceeded by 0x, hexadecimal.\n"
                "The tag values for float/double data types are always printed in decimal.\n"
                "The -e option requires explicitly specified tag numbers (does not allow -x flag).\n"
-               "The -a, -m and -e options are mutually exclusive and cannot be used with any other options (only standalone).\n\n");
+               "The -a, -m and -e options are mutually exclusive and cannot be used with any other options (only "
+               "standalone).\n\n");
     else
         printf("File format for the updates is a set of records like so for each supported tag:\n"
                "\n"
@@ -1298,79 +1197,79 @@ inline void printHelp()
                "    }\n\n");
 }
 
-bool parseCmdLine(int argc, char* argv[])
+bool parseCmdLine(int argc, char *argv[])
 {
     bool paramError = false;
 
-    if (argc>1 && argc<5)
+    if (argc > 1 && argc < 5)
     {
         if (*argv[1] == '-')
         {
-            char *param = argv[1]+1;
+            char *param = argv[1] + 1;
 
             while (*param && !paramError)
             {
                 switch (*param)
                 {
-                    case 'a':
-                        doAppend = true;
-                        break;
+                case 'a':
+                    doAppend = true;
+                    break;
 
-                    case 'm':
-                        doReplace = true;
-                        break;
+                case 'm':
+                    doReplace = true;
+                    break;
 
-                    case 'n':
-                        doNative = true;
-                        break;
+                case 'n':
+                    doNative = true;
+                    break;
 
-                    case 'l':
-                        doList = true;
-                        break;
+                case 'l':
+                    doList = true;
+                    break;
 
-                    case 'p':
-                        doPrint = true;
-                        break;
+                case 'p':
+                    doPrint = true;
+                    break;
 
-                    case 'd':
-                        doDecimal = true;
-                        break;
+                case 'd':
+                    doDecimal = true;
+                    break;
 
-                    case 'x':
-                        tagsExcluded = true;
-                        break;
+                case 'x':
+                    tagsExcluded = true;
+                    break;
 
-                    case 'e':
-                        doErase = true;
-                        break;
+                case 'e':
+                    doErase = true;
+                    break;
 
-                    case 'f':
-                        doFormatKnown = true;
-                        break;
-                        
-                    case 'u':
-                        doPrintUnused = true;
-                        break;
+                case 'f':
+                    doFormatKnown = true;
+                    break;
 
-                    case 'r':
-                        doPrintRawRational = true;
-                        break;
+                case 'u':
+                    doPrintUnused = true;
+                    break;
 
-                    default:
-                        paramError = true;
-                        break;
+                case 'r':
+                    doPrintRawRational = true;
+                    break;
+
+                default:
+                    paramError = true;
+                    break;
                 }
                 param++;
             }
 
-            if (argc>2)
+            if (argc > 2)
                 ifFileName = argv[2];
             else
                 paramError = true;
 
             if (!paramError)
             {
-                if (argc>3)
+                if (argc > 3)
                     if (doAppend || doReplace)
                         updateFileName = argv[3];
                     else
@@ -1380,17 +1279,15 @@ bool parseCmdLine(int argc, char* argv[])
 
                 if (tagNumbers.size() == 0 && tagsExcluded)
                     paramError = true;
-                    
-                if ((doAppend || doReplace || doErase) && 
-                    (doList || doPrint || doDecimal || 
-                     tagsExcluded || doFormatKnown  || 
-                     doPrintUnused || doPrintRawRational))
+
+                if ((doAppend || doReplace || doErase) && (doList || doPrint || doDecimal || tagsExcluded ||
+                                                           doFormatKnown || doPrintUnused || doPrintRawRational))
                     paramError = true;
 
                 if (doAppend + doReplace + doErase > 1)
                     paramError = true;
-                    
-                if (doErase && tagNumbers.size()==0)
+
+                if (doErase && tagNumbers.size() == 0)
                     paramError = true;
             }
         }
@@ -1406,39 +1303,31 @@ bool parseCmdLine(int argc, char* argv[])
     return !paramError;
 }
 
-void main(int argc, char* argv[])
+int main(int argc, char *argv[])
 {
-    FILE *file = 0;
-    byte* inBuf = 0;
-	uint32 len = 0;
+    if (!parseCmdLine(argc, argv))
+        return 1;
 
-    if (parseCmdLine(argc, argv))
+    const uint32 inSize = FileSize(ifFileName);
+    if (inSize < sizeof(TTiffTagEntry))
     {
-        uint32 inSize = FileSize(ifFileName);
-
-        if (inSize)
-        {
-            if ((file = fopen(ifFileName,"rb"))==NULL)
-            {
-                return;
-            }
-
-            inBuf = new byte[inSize+4];
-            memset(inBuf, 0, inSize+4);
-            len=(int)fread(inBuf, 1, inSize, file);
-            fclose(file);
-
-            if (inSize != len)
-                return;
-
-            if (doErase)
-                processErase(inBuf, inSize);
-            else if (doAppend || doReplace)
-                processUpdate(inBuf, inSize);
-            else
-                processIfFile(inBuf, inSize);
-
-            delete[] inBuf;
-        }
+        fprintf(stderr, "Cannot read imager data from %s!\n", ifFileName);
+        return 1;
     }
+    FILE *file = fopen(ifFileName, "rb");
+    if (!file)
+        return 1;
+    std::vector<byte> inBuf(inSize + 4, 0);
+    const size_t len = fread(inBuf.data(), 1, inSize, file);
+    fclose(file);
+    if (inSize != len)
+        return 1;
+
+    if (doErase)
+        processErase(inBuf.data(), inSize);
+    else if (doAppend || doReplace)
+        processUpdate(inBuf.data(), inSize);
+    else
+        processIfFile(inBuf.data(), inSize);
+    return 0;
 }

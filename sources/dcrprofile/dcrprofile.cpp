@@ -21,138 +21,140 @@
     MA 02110-1301, USA.
 */
 #include <iostream>
+#include <cmath>
+#include <cstring>
+#include <cerrno>
+#include <stdexcept>
+#include <vector>
+#include <set>
+#include <algorithm>
+
+#include "dcp_profile.h"
 #include <stdio.h>
 #include <stdlib.h>
-#include <io.h>
-#include <fcntl.h>
 #include <string>
 
-#define CMS_DLL
 #include <lcms2.h>
 
-#include "dng_camera_profile.h"
-#include "dng_file_stream.h"
-#include "dng_image_writer.h"
-#include "dng_matrix.h"
+#include "dcs_common.h"
+#include "dcs_file_io.h"
 
-// DNG SDK redefines basic datatypes and incorrecrly so we need
-// local version of the fromBigEndian functions hence the include
-#include "dcs_common.cpp"
+namespace
+{
+double number(const char *value)
+{
+    char *end = nullptr;
+    errno = 0;
+    const double result = std::strtod(value, &end);
+    if (end == value || *end != '\0' || errno == ERANGE || !std::isfinite(result))
+        throw std::runtime_error(std::string("Invalid numeric value: ") + value);
+    return result;
+}
+} // namespace
 
 typedef unsigned char byte;
 
-dng_vector_3 uniqueWhiteDaylight;
-dng_vector_3 uniqueWhiteTungsten;
-dng_vector_3 uniqueWhiteFluorescent;
-dng_vector_3 uniqueWhiteFlash;
+dcp::Vector3 uniqueWhiteDaylight;
+dcp::Vector3 uniqueWhiteTungsten;
+dcp::Vector3 uniqueWhiteFluorescent;
+dcp::Vector3 uniqueWhiteFlash;
 
-dng_vector_3 stdWhiteDaylight;
-dng_vector_3 stdWhiteTungsten;
-dng_vector_3 stdWhiteFluorescent;
-dng_vector_3 stdWhiteFlash;
+dcp::Vector3 stdWhiteDaylight;
+dcp::Vector3 stdWhiteTungsten;
+dcp::Vector3 stdWhiteFluorescent;
+dcp::Vector3 stdWhiteFlash;
 
-dng_matrix_3by3 stdMatrixDaylight;
-dng_matrix_3by3 stdMatrixTungsten;
-dng_matrix_3by3 stdMatrixFluorescent;
-dng_matrix_3by3 stdMatrixFlash;
+dcp::Matrix3 stdMatrixDaylight;
+dcp::Matrix3 stdMatrixTungsten;
+dcp::Matrix3 stdMatrixFluorescent;
+dcp::Matrix3 stdMatrixFlash;
 
-dng_matrix_3by3 uniqueMatrixDaylight;
-dng_matrix_3by3 uniqueMatrixTungsten;
-dng_matrix_3by3 uniqueMatrixFluorescent;
-dng_matrix_3by3 uniqueMatrixFlash;
+dcp::Matrix3 uniqueMatrixDaylight;
+dcp::Matrix3 uniqueMatrixTungsten;
+dcp::Matrix3 uniqueMatrixFluorescent;
+dcp::Matrix3 uniqueMatrixFlash;
 
 std::string cameraModel;
 std::string imagerSerial;
 
-dng_matrix_3by3 proPhotoMatrix(0.7976685, 0.1351929, 0.0313416,
-                               0.2880402, 0.7118835, 0.0000916,
-                               0.0000000, 0.0000000, 0.8249054);
+dcp::Matrix3 proPhotoMatrix(0.7976685, 0.1351929, 0.0313416, 0.2880402, 0.7118835, 0.0000916, 0.0000000, 0.0000000,
+                            0.8249054);
 
-dng_matrix_3by3 erimmMatrix(0.7347, 0.1596, 0.0366,
-                            0.2653, 0.8404, 0.0001,
-                            0.0,    0.0,    0.9633);
+dcp::Matrix3 erimmMatrix(0.7347, 0.1596, 0.0366, 0.2653, 0.8404, 0.0001, 0.0, 0.0, 0.9633);
 
-
-dng_vector_3 D50XYZ(cmsD50X, cmsD50Y, cmsD50Z);
-dng_vector_3 whitePoint;
+dcp::Vector3 D50XYZ(cmsD50X, cmsD50Y, cmsD50Z);
+dcp::Vector3 whitePoint;
 
 double iccGamma = 1.8;
 
-#define  StandardMatrixDaylight    2000
-#define  StandardMatrixTungsten    2001
-#define  StandardMatrixFluorescent 2002
-#define  StandardWMatrixFlash      2003
+#define StandardMatrixDaylight 2000
+#define StandardMatrixTungsten 2001
+#define StandardMatrixFluorescent 2002
+#define StandardWMatrixFlash 2003
 
-#define  UniqueMatrixDaylight      2020
-#define  UniqueMatrixTungsten      2021
-#define  UniqueMatrixFluorescent   2022
-#define  UniqueMatrixFlash         2023
+#define UniqueMatrixDaylight 2020
+#define UniqueMatrixTungsten 2021
+#define UniqueMatrixFluorescent 2022
+#define UniqueMatrixFlash 2023
 
-#define  StandardWhiteDaylight    2100
-#define  StandardWhiteTungsten    2101
-#define  StandardWhiteFluorescent 2102
-#define  StandardWhiteFlash       2103
+#define StandardWhiteDaylight 2100
+#define StandardWhiteTungsten 2101
+#define StandardWhiteFluorescent 2102
+#define StandardWhiteFlash 2103
 
-#define  UniqueWhiteDaylight      2120
-#define  UniqueWhiteTungsten      2121
-#define  UniqueWhiteFluorescent   2122
-#define  UniqueWhiteFlash         2123
+#define UniqueWhiteDaylight 2120
+#define UniqueWhiteTungsten 2121
+#define UniqueWhiteFluorescent 2122
+#define UniqueWhiteFlash 2123
 
-#define  MakeTag                  271
-#define  ModelTag                 272
-#define  ImagerSerialNumber       2510
-
+#define MakeTag 271
+#define ModelTag 272
+#define ImagerSerialNumber 2510
 
 #pragma pack(push)
 #pragma pack(1)
 
 #define TIFF_VERSION_CLASSIC 42
 
-#define TIFF_BIGENDIAN      0x4d4d
-#define TIFF_LITTLEENDIAN   0x4949
-
-// copy constructors in variable array structs
-#pragma warning( disable : 4200 )
+#define TIFF_BIGENDIAN 0x4d4d
+#define TIFF_LITTLEENDIAN 0x4949
 
 // All the structures for the types in binary files go in C style declaration
 // to maintain struct packing and avoid C++ alignment/padding
 
-extern "C" {
-    typedef struct {
-        uint16 magic;      // magic number (defines byte order)
-        uint16 version;    // TIFF version number
-        uint32 dirOffset;  // byte offset to first directory
+extern "C"
+{
+    typedef struct
+    {
+        uint16 magic;     // magic number (defines byte order)
+        uint16 version;   // TIFF version number
+        uint32 dirOffset; // byte offset to first directory
     } TTiffHeader;
 
     typedef struct
     {
-        uint16 tiffTag;       // 0
-        uint16 dataType;      // 2
-        uint32 dataCount;     // 4
-        uint32 dataOffset;    // 8
+        uint16 tiffTag;    // 0
+        uint16 dataType;   // 2
+        uint32 dataCount;  // 4
+        uint32 dataOffset; // 8
     } TTiffTagEntry;
 
-    typedef struct {
-        TTiffHeader   tiffHeader;
-        uint32        kodakHeaderSize;    // size of all IFDs and their data collectively in header
-        TTiffTagEntry kodakIFD[0];        // Kodak IFD start
-    } TDCRHeader;
-
-    typedef enum {
-        TIFF_NOTYPE    = 0,      // placeholder
-        TIFF_BYTE      = 1,      // 8-bit unsigned integer
-        TIFF_ASCII     = 2,      // 8-bit bytes w/ last byte null
-        TIFF_SHORT     = 3,      // 16-bit unsigned integer
-        TIFF_LONG      = 4,      // 32-bit unsigned integer
-        TIFF_RATIONAL  = 5,      // 64-bit unsigned fraction
-        TIFF_SBYTE     = 6,      // 8-bit signed integer
-        TIFF_UNDEFINED = 7,      // 8-bit untyped data
-        TIFF_SSHORT    = 8,      // 16-bit signed integer
-        TIFF_SLONG     = 9,      // 32-bit signed integer
-        TIFF_SRATIONAL = 10,     // 64-bit signed fraction
-        TIFF_FLOAT     = 11,     // 32-bit IEEE floating point
-        TIFF_DOUBLE    = 12,     // 64-bit IEEE floating point
-        TIFF_IFD       = 13      // %32-bit unsigned integer (offset)
+    typedef enum
+    {
+        TIFF_NOTYPE = 0,     // placeholder
+        TIFF_BYTE = 1,       // 8-bit unsigned integer
+        TIFF_ASCII = 2,      // 8-bit bytes w/ last byte null
+        TIFF_SHORT = 3,      // 16-bit unsigned integer
+        TIFF_LONG = 4,       // 32-bit unsigned integer
+        TIFF_RATIONAL = 5,   // 64-bit unsigned fraction
+        TIFF_SBYTE = 6,      // 8-bit signed integer
+        TIFF_UNDEFINED = 7,  // 8-bit untyped data
+        TIFF_SSHORT = 8,     // 16-bit signed integer
+        TIFF_SLONG = 9,      // 32-bit signed integer
+        TIFF_SRATIONAL = 10, // 64-bit signed fraction
+        TIFF_FLOAT = 11,     // 32-bit IEEE floating point
+        TIFF_DOUBLE = 12,    // 64-bit IEEE floating point
+        TIFF_IFD = 13        // %32-bit unsigned integer (offset)
     } ETiffDataType;
 }
 
@@ -163,247 +165,183 @@ bool useLinearCurve = false;
 bool doICC = false;
 bool useKodakMatrix = false;
 
-const byte tagTypeSize[] =
+const byte tagTypeSize[] = {0, 1, 1, 2, 4, 8, 1, 1, 2, 4, 8, 4, 8, 4};
+
+dcp::Matrix3 getAdaptationMatrix(const dcp::Vector3 &whiteFrom, const dcp::Vector3 &whiteTo)
 {
-    0,
-    1,
-    1,
-    2,
-    4,
-    8,
-    1,
-    1,
-    2,
-    4,
-    8,
-    4,
-    8
-};
-
-
-dng_matrix_3by3 getAdaptationMatrix(const dng_vector_3 &whiteFrom,
-                                    const dng_vector_3 &whiteTo)
-{
-
-    // Use the linearized Bradford adaptation matrix.
-    dng_matrix_3by3 Mb ( 0.8951,  0.2664, -0.1614,
-                         -0.7502,  1.7135,  0.0367,
-                           0.0389, -0.0685,  1.0296);
-
-    dng_vector_3 w1 = Mb * whiteFrom;
-    dng_vector_3 w2 = Mb * whiteTo;
-
-    // Negative white coordinates are kind of meaningless.
-    w1 [0] = Max_real64 (w1 [0], 0.0);
-    w1 [1] = Max_real64 (w1 [1], 0.0);
-    w1 [2] = Max_real64 (w1 [2], 0.0);
-
-    w2 [0] = Max_real64 (w2 [0], 0.0);
-    w2 [1] = Max_real64 (w2 [1], 0.0);
-    w2 [2] = Max_real64 (w2 [2], 0.0);
-
-    // Limit scaling to something reasonable.
-    dng_matrix_3by3 A;
-
-    A [0] [0] = Pin_real64 (0.1, w1 [0] > 0.0 ? w2 [0] / w1 [0] : 10.0, 10.0);
-    A [1] [1] = Pin_real64 (0.1, w1 [1] > 0.0 ? w2 [1] / w1 [1] : 10.0, 10.0);
-    A [2] [2] = Pin_real64 (0.1, w1 [2] > 0.0 ? w2 [2] / w1 [2] : 10.0, 10.0);
-
-    dng_matrix_3by3 B = Invert (Mb) * A * Mb;
-
-    return B;
-}
-
-uint32 getTagDataSize(uint32 dataType, uint32 count)
-{
-    if (dataType < sizeof(tagTypeSize))
-    {
-        return count*tagTypeSize[dataType];
-    }
-
-    return 0;
+    return dcp::adaptationMatrix(whiteFrom, whiteTo);
 }
 
 uint32 FileSize(char *fileName)
 {
-    int arcHandle = 0;
-    if ((arcHandle = _open(fileName,_O_BINARY | _O_RDONLY))==-1)
-    {
-        return 0;
-    }
-    __int64 size64=_lseeki64(arcHandle,0,SEEK_END);
-
-    _close(arcHandle);
-
-    return (uint32)(size64 & 0xFFFFFFFF);
+    return dcsFileSize(fileName);
 }
 
-void normalizeColorMatrix(dng_matrix &m)
+void normalizeColorMatrix(dcp::Matrix3 &matrix)
 {
-    if (m.NotEmpty())
-    {
-        // Find scale factor to normalize the matrix.
-        dng_vector coord = m * D50XYZ;
-        real64 maxCoord = coord.MaxEntry();
+    const double maxCoord = (matrix * D50XYZ).MaxEntry();
+    if (maxCoord > 0.0 && (maxCoord < 0.9999 || maxCoord > 1.0001))
+        matrix.Scale(1.0 / maxCoord);
+}
 
-        if (maxCoord > 0.0 && (maxCoord < 0.9999 || maxCoord > 1.0001))
+void printMatrix(const char *title, const dcp::Matrix3 &m)
+{
+    uint16 i, j;
+    if (title)
+    {
+        std::cout << title << "=";
+    }
+    for (i = 0; i < m.Rows(); i++)
+    {
+        for (j = 0; j < m.Cols(); j++)
         {
-            m.Scale (1.0 / maxCoord);
+            std::cout << " " << m[i][j];
         }
+        std::cout << std::endl;
     }
+    if (!m.Rows())
+        std::cout << std::endl;
 }
 
-
-void printMatrix(const char *title, const dng_matrix &m)
+void printVector(const char *title, const dcp::Vector3 &v)
 {
-  uint16 i, j;
-  if(title) {
-    std::cout << title << "=";
-  }
-  for(i=0; i<m.Rows(); i++) {
-    for(j=0; j<m.Cols(); j++) {
-      std::cout << " " << m[i][j];
+    uint16 i;
+    if (title)
+    {
+        std::cout << title << "=";
+    }
+    for (i = 0; i < v.Count(); i++)
+    {
+        std::cout << " " << v[i];
     }
     std::cout << std::endl;
-  }
-  if(!m.Rows())
-    std::cout << std::endl;
-}
-
-void printVector(const char *title, const dng_vector &v)
-{
-  uint16 i;
-  if(title) {
-    std::cout << title << "=";
-  }
-  for(i=0; i<v.Count(); i++) {
-    std::cout << " " << v[i];
-  }
-  std::cout << std::endl;
 }
 
 double getRational(uint32 n, uint32 d, bool isSigned)
 {
-    uint32 uN = fromBigEndian(n);
-    uint32 uD = fromBigEndian(d);
-    double val = isSigned? 0.0 : double(uN)/uD;
-
-    if (isSigned)
-    {
-        int32* iN = (int32*)&uN;
-        int32* iD = (int32*)&uD;
-        val = double(*iN)/(*iD);
-    }
-    return val;
+    const uint32 numerator = fromBigEndian(n);
+    const uint32 denominator = fromBigEndian(d);
+    if (denominator == 0)
+        throw std::runtime_error("DCR rational has a zero denominator");
+    return isSigned ? double(static_cast<int32>(numerator)) / static_cast<int32>(denominator)
+                    : double(numerator) / denominator;
 }
 
 void processTag(uint16 tiffTag, uint16 dataType, uint32 dataCount, byte *data)
 {
-    uint32 *ptr32 = (uint32*)data;
+    uint32 ptr32[18] = {};
+    if ((dataCount == 3 || dataCount == 9) && (dataType == TIFF_RATIONAL || dataType == TIFF_SRATIONAL))
+        std::memcpy(ptr32, data, dataCount * 8);
 
-    dng_vector_3* wbVector = 0;
-    dng_matrix_3by3* matrix = 0;
+    dcp::Vector3 *wbVector = 0;
+    dcp::Matrix3 *matrix = 0;
 
-    switch (tiffTag) {
-        case MakeTag:
-            if (cameraModel.empty())
-                cameraModel = (char*)data;
-            else
-            {
-                std::string tmp = cameraModel;
-                cameraModel = (char*)data;
-                cameraModel += ' ';
-                cameraModel += tmp;
-            }
-            return;
+    switch (tiffTag)
+    {
+    case MakeTag:
+        if (cameraModel.empty())
+            cameraModel = std::string(reinterpret_cast<char *>(data),
+                                      reinterpret_cast<char *>(std::find(data, data + dataCount, byte(0))));
+        else
+        {
+            std::string tmp = cameraModel;
+            cameraModel = std::string(reinterpret_cast<char *>(data),
+                                      reinterpret_cast<char *>(std::find(data, data + dataCount, byte(0))));
+            cameraModel += ' ';
+            cameraModel += tmp;
+        }
+        return;
 
-        case ModelTag:
-            if (cameraModel.empty())
-                cameraModel = (char*)data;
-            else
-            {
-                cameraModel += ' ';
-                cameraModel += (char*)data;
-            }
-            return;
+    case ModelTag:
+        if (cameraModel.empty())
+            cameraModel = std::string(reinterpret_cast<char *>(data),
+                                      reinterpret_cast<char *>(std::find(data, data + dataCount, byte(0))));
+        else
+        {
+            cameraModel += ' ';
+            cameraModel += std::string(reinterpret_cast<char *>(data),
+                                       reinterpret_cast<char *>(std::find(data, data + dataCount, byte(0))));
+        }
+        return;
 
-        case ImagerSerialNumber:
-            imagerSerial = (char*)data;
-            return;
+    case ImagerSerialNumber:
+        imagerSerial = std::string(reinterpret_cast<char *>(data),
+                                   reinterpret_cast<char *>(std::find(data, data + dataCount, byte(0))));
+        return;
 
-        case UniqueWhiteDaylight:
-            wbVector = &uniqueWhiteDaylight;
-            break;
-        case UniqueWhiteTungsten:
-            wbVector = &uniqueWhiteTungsten;
-            break;
-        case UniqueWhiteFluorescent:
-            wbVector = &uniqueWhiteFluorescent;
-            break;
-        case UniqueWhiteFlash:
-            wbVector = &uniqueWhiteFlash;
-            break;
-        case StandardWhiteDaylight:
-            wbVector = &stdWhiteDaylight;
-            break;
-        case StandardWhiteTungsten:
-            wbVector = &stdWhiteTungsten;
-            break;
-        case StandardWhiteFluorescent:
-            wbVector = &stdWhiteFluorescent;
-            break;
-        case StandardWhiteFlash:
-            wbVector = &stdWhiteFlash;
-            break;
-        case StandardMatrixDaylight:
-            matrix = &stdMatrixDaylight;
-            break;
-        case StandardMatrixTungsten:
-            matrix = &stdMatrixTungsten;
-            break;
-        case StandardMatrixFluorescent:
-            matrix = &stdMatrixFluorescent;
-            break;
-        case StandardWMatrixFlash:
-            matrix = &stdMatrixFlash;
-            break;
-        case UniqueMatrixDaylight:
-            matrix = &uniqueMatrixDaylight;
-            break;
-        case UniqueMatrixTungsten:
-            matrix = &uniqueMatrixTungsten;
-            break;
-        case UniqueMatrixFluorescent:
-            matrix = &uniqueMatrixFluorescent;
-            break;
-        case UniqueMatrixFlash:
-            matrix = &uniqueMatrixFlash;
-            break;
-        default:
-            return;
+    case UniqueWhiteDaylight:
+        wbVector = &uniqueWhiteDaylight;
+        break;
+    case UniqueWhiteTungsten:
+        wbVector = &uniqueWhiteTungsten;
+        break;
+    case UniqueWhiteFluorescent:
+        wbVector = &uniqueWhiteFluorescent;
+        break;
+    case UniqueWhiteFlash:
+        wbVector = &uniqueWhiteFlash;
+        break;
+    case StandardWhiteDaylight:
+        wbVector = &stdWhiteDaylight;
+        break;
+    case StandardWhiteTungsten:
+        wbVector = &stdWhiteTungsten;
+        break;
+    case StandardWhiteFluorescent:
+        wbVector = &stdWhiteFluorescent;
+        break;
+    case StandardWhiteFlash:
+        wbVector = &stdWhiteFlash;
+        break;
+    case StandardMatrixDaylight:
+        matrix = &stdMatrixDaylight;
+        break;
+    case StandardMatrixTungsten:
+        matrix = &stdMatrixTungsten;
+        break;
+    case StandardMatrixFluorescent:
+        matrix = &stdMatrixFluorescent;
+        break;
+    case StandardWMatrixFlash:
+        matrix = &stdMatrixFlash;
+        break;
+    case UniqueMatrixDaylight:
+        matrix = &uniqueMatrixDaylight;
+        break;
+    case UniqueMatrixTungsten:
+        matrix = &uniqueMatrixTungsten;
+        break;
+    case UniqueMatrixFluorescent:
+        matrix = &uniqueMatrixFluorescent;
+        break;
+    case UniqueMatrixFlash:
+        matrix = &uniqueMatrixFlash;
+        break;
+    default:
+        return;
     }
 
-    if (wbVector && dataCount==3 && (dataType==TIFF_RATIONAL || dataType==TIFF_SRATIONAL))
+    if (wbVector && dataCount == 3 && (dataType == TIFF_RATIONAL || dataType == TIFF_SRATIONAL))
     {
-        (*wbVector)[0] = getRational(ptr32[0], ptr32[1], dataType==TIFF_SRATIONAL);
-        (*wbVector)[1] = getRational(ptr32[2], ptr32[3], dataType==TIFF_SRATIONAL);
-        (*wbVector)[2] = getRational(ptr32[4], ptr32[5], dataType==TIFF_SRATIONAL);
+        (*wbVector)[0] = getRational(ptr32[0], ptr32[1], dataType == TIFF_SRATIONAL);
+        (*wbVector)[1] = getRational(ptr32[2], ptr32[3], dataType == TIFF_SRATIONAL);
+        (*wbVector)[2] = getRational(ptr32[4], ptr32[5], dataType == TIFF_SRATIONAL);
 
         if (wbVector->MaxEntry() != 0)
-            wbVector->Scale(1/wbVector->MaxEntry());
+            wbVector->Scale(1 / wbVector->MaxEntry());
     }
 
-    if (matrix && dataCount==9 && (dataType==TIFF_RATIONAL || dataType==TIFF_SRATIONAL))
+    if (matrix && dataCount == 9 && (dataType == TIFF_RATIONAL || dataType == TIFF_SRATIONAL))
     {
-        (*matrix)[0][0] = getRational(ptr32[0], ptr32[1], dataType==TIFF_SRATIONAL);
-        (*matrix)[0][1] = getRational(ptr32[2], ptr32[3], dataType==TIFF_SRATIONAL);
-        (*matrix)[0][2] = getRational(ptr32[4], ptr32[5], dataType==TIFF_SRATIONAL);
-        (*matrix)[1][0] = getRational(ptr32[6], ptr32[7], dataType==TIFF_SRATIONAL);
-        (*matrix)[1][1] = getRational(ptr32[8], ptr32[9], dataType==TIFF_SRATIONAL);
-        (*matrix)[1][2] = getRational(ptr32[10], ptr32[11], dataType==TIFF_SRATIONAL);
-        (*matrix)[2][0] = getRational(ptr32[12], ptr32[13], dataType==TIFF_SRATIONAL);
-        (*matrix)[2][1] = getRational(ptr32[14], ptr32[15], dataType==TIFF_SRATIONAL);
-        (*matrix)[2][2] = getRational(ptr32[16], ptr32[17], dataType==TIFF_SRATIONAL);
+        (*matrix)[0][0] = getRational(ptr32[0], ptr32[1], dataType == TIFF_SRATIONAL);
+        (*matrix)[0][1] = getRational(ptr32[2], ptr32[3], dataType == TIFF_SRATIONAL);
+        (*matrix)[0][2] = getRational(ptr32[4], ptr32[5], dataType == TIFF_SRATIONAL);
+        (*matrix)[1][0] = getRational(ptr32[6], ptr32[7], dataType == TIFF_SRATIONAL);
+        (*matrix)[1][1] = getRational(ptr32[8], ptr32[9], dataType == TIFF_SRATIONAL);
+        (*matrix)[1][2] = getRational(ptr32[10], ptr32[11], dataType == TIFF_SRATIONAL);
+        (*matrix)[2][0] = getRational(ptr32[12], ptr32[13], dataType == TIFF_SRATIONAL);
+        (*matrix)[2][1] = getRational(ptr32[14], ptr32[15], dataType == TIFF_SRATIONAL);
+        (*matrix)[2][2] = getRational(ptr32[16], ptr32[17], dataType == TIFF_SRATIONAL);
 
         // convert to RGB-->XYZ matrix
         if (useKodakMatrix)
@@ -414,8 +352,8 @@ void processTag(uint16 tiffTag, uint16 dataType, uint32 dataCount, byte *data)
         normalizeColorMatrix(*matrix);
 
         // get max white XYZ (whitepoint)
-        dng_vector_3 maxRGB(1,1,1);
-        whitePoint = (*matrix)*maxRGB;
+        dcp::Vector3 maxRGB(1, 1, 1);
+        whitePoint = (*matrix) * maxRGB;
 
         // adaptation for DCP profiles only, ICC do not need that
         if (!doICC)
@@ -426,68 +364,80 @@ void processTag(uint16 tiffTag, uint16 dataType, uint32 dataCount, byte *data)
     }
 }
 
-void processIfd(byte* buf, uint32 size, uint32 ifdOffset)
+void processIfd(byte *buf, uint32 size, uint32 ifdOffset)
 {
-    byte* end = buf + size;
+    byte *end = buf + size;
+    std::set<uint32> visited;
 
-    while (ifdOffset && ifdOffset+2<size)
+    while (ifdOffset)
     {
-        uint16 ifdCount = fromBigEndian16(*(uint16*)(buf + ifdOffset));
-        TTiffTagEntry* tagData = (TTiffTagEntry*)(buf + ifdOffset + 2);
+        if (!visited.insert(ifdOffset).second || ifdOffset > size || size - ifdOffset < 2)
+            throw std::runtime_error("Invalid DCR IFD offset");
+        uint16 rawCount;
+        std::memcpy(&rawCount, buf + ifdOffset, sizeof(rawCount));
+        uint16 ifdCount = fromBigEndian16(rawCount);
+        if (uint64(ifdCount) * sizeof(TTiffTagEntry) + 6 > size - ifdOffset)
+            throw std::runtime_error("Truncated DCR IFD");
+        TTiffTagEntry *tagData = (TTiffTagEntry *)(buf + ifdOffset + 2);
 
-        while (ifdCount>0)
+        while (ifdCount > 0)
         {
             uint16 tiffTag = fromBigEndian16(tagData->tiffTag);
             uint32 dataOffset = fromBigEndian(tagData->dataOffset);
             uint16 dataType = fromBigEndian16(tagData->dataType);
             uint32 dataCount = fromBigEndian(tagData->dataCount);
-            if (getTagDataSize(dataType, dataCount)<=4)
-                dataOffset = (byte*)(&(tagData->dataOffset)) - buf;
+            if (dataType == 0 || dataType >= sizeof(tagTypeSize))
+                throw std::runtime_error("Unsupported DCR TIFF field type");
+            const uint64 dataSize = uint64(tagTypeSize[dataType]) * dataCount;
+            if (dataSize <= 4)
+                dataOffset = (byte *)(&(tagData->dataOffset)) - buf;
+            if (dataOffset > size || dataSize > size - dataOffset)
+                throw std::runtime_error("DCR tag data is outside the file");
 
             processTag(tiffTag, dataType, dataCount, buf + dataOffset);
 
             // calculate offset for next tag
             ifdCount--;
             tagData++;
-            if ((byte*)tagData > end)
+            if ((byte *)tagData > end)
                 return;
         }
-        ifdOffset = fromBigEndian(*(uint32*)tagData);
+        uint32 rawNext;
+        std::memcpy(&rawNext, tagData, sizeof(rawNext));
+        ifdOffset = fromBigEndian(rawNext);
     }
 }
 
-bool processDcr(char* dcrFileName)
+bool processDcr(char *dcrFileName)
 {
     FILE *file = 0;
-    byte* inBuf = 0;
+    std::vector<byte> input;
+    byte *inBuf = nullptr;
     {
         uint32 inSize = FileSize(dcrFileName);
 
-        if (inSize)
+        if (inSize >= 14)
         {
-            if ((file = fopen(dcrFileName,"rb"))==NULL)
+            if ((file = fopen(dcrFileName, "rb")) == NULL)
             {
                 return false;
             }
 
-            inBuf = new byte[inSize+4];
-            memset(inBuf, 0, inSize+4);
-            uint32 len=(int)fread(inBuf, 1, inSize, file);
+            input.resize(inSize + 4);
+            inBuf = input.data();
+            uint32 len = (int)fread(inBuf, 1, inSize, file);
             fclose(file);
 
             if (inSize != len)
             {
-                delete[] inBuf;
                 return false;
             }
 
-            TTiffHeader* dcrHeader = (TTiffHeader*)inBuf;
+            TTiffHeader *dcrHeader = (TTiffHeader *)inBuf;
 
-            if (dcrHeader->magic != TIFF_BIGENDIAN ||
-                fromBigEndian16(dcrHeader->version) != TIFF_VERSION_CLASSIC)
+            if (dcrHeader->magic != TIFF_BIGENDIAN || fromBigEndian16(dcrHeader->version) != TIFF_VERSION_CLASSIC)
             {
                 printf("The %s is not a DCR file!\n", dcrFileName);
-                delete[] inBuf;
                 return false;
             }
 
@@ -496,8 +446,6 @@ bool processDcr(char* dcrFileName)
 
             // Process Kodak IFD - in DCR it starts at TTiffHeader end
             processIfd(inBuf, inSize, 0xC);
-
-            delete[] inBuf;
 
             return true;
         }
@@ -510,7 +458,7 @@ bool processDcr(char* dcrFileName)
     return true;
 }
 
-std::string makeDcpName(const char* profName)
+std::string makeDcpName(const char *profName)
 {
     std::string name = imagerSerial;
 
@@ -528,7 +476,7 @@ std::string makeDcpName(const char* profName)
     return name;
 }
 
-std::string makeName(const char* profName)
+std::string makeName(const char *profName)
 {
     std::string name = cameraModel;
 
@@ -561,7 +509,7 @@ void correctFileName(std::string &fileName)
     }
 }
 
-bool setTextICCTag(cmsHPROFILE hProfile, cmsTagSignature sig, const char* data)
+bool setTextICCTag(cmsHPROFILE hProfile, cmsTagSignature sig, const char *data)
 {
     bool success = true;
     cmsMLU *mluStr = cmsMLUalloc(0, 1);
@@ -580,7 +528,7 @@ bool setTextICCTag(cmsHPROFILE hProfile, cmsTagSignature sig, const char* data)
     return success;
 }
 
-void createICC(const char* profName, dng_matrix_3by3 &matrix)
+void createICC(const char *profName, dcp::Matrix3 &matrix)
 {
     std::string name = makeName(profName);
 
@@ -594,18 +542,17 @@ void createICC(const char* profName, dng_matrix_3by3 &matrix)
     hICC = cmsCreateProfilePlaceholder(0);
     if (!hICC)
     {
-        std::cerr << "Error creating \"" << name << "\" ICC profile" << std::endl;
-        return;
+        throw std::runtime_error("Error creating ICC profile: " + name);
     }
 
     // cmsSetProfileVersion(hICC, 4.3);
     cmsSetProfileVersion(hICC, 2.2);
 
-    cmsSetDeviceClass(hICC,      cmsSigInputClass);
-    cmsSetColorSpace(hICC,       cmsSigRgbData);
-    cmsSetPCS(hICC,              cmsSigXYZData);
+    cmsSetDeviceClass(hICC, cmsSigInputClass);
+    cmsSetColorSpace(hICC, cmsSigRgbData);
+    cmsSetPCS(hICC, cmsSigXYZData);
 
-    cmsSetHeaderRenderingIntent(hICC,  INTENT_RELATIVE_COLORIMETRIC);
+    cmsSetHeaderRenderingIntent(hICC, INTENT_RELATIVE_COLORIMETRIC);
 
     // Implement profile using following tags:
     //
@@ -632,36 +579,36 @@ void createICC(const char* profName, dng_matrix_3by3 &matrix)
 
     // prepare and write black point
     cmsCIEXYZ cmsBp;
-    dng_vector_3 minRGB(1.0/4096,1.0/4096,1.0/4096);
-    dng_vector bp = matrix*minRGB;
+    dcp::Vector3 minRGB(1.0 / 4096, 1.0 / 4096, 1.0 / 4096);
+    dcp::Vector3 bp = matrix * minRGB;
     cmsBp.X = bp[0];
     cmsBp.Y = bp[1];
     cmsBp.Z = bp[2];
     success = success && cmsWriteTag(hICC, cmsSigMediaBlackPointTag, &cmsBp);
 
     // prepare XYZ matrix
-    Colorants.Red.X   = matrix[0][0];
-    Colorants.Red.Y   = matrix[1][0];
-    Colorants.Red.Z   = matrix[2][0];
+    Colorants.Red.X = matrix[0][0];
+    Colorants.Red.Y = matrix[1][0];
+    Colorants.Red.Z = matrix[2][0];
 
     Colorants.Green.X = matrix[0][1];
     Colorants.Green.Y = matrix[1][1];
     Colorants.Green.Z = matrix[2][1];
 
-    Colorants.Blue.X  = matrix[0][2];
-    Colorants.Blue.Y  = matrix[1][2];
-    Colorants.Blue.Z  = matrix[2][2];
+    Colorants.Blue.X = matrix[0][2];
+    Colorants.Blue.Y = matrix[1][2];
+    Colorants.Blue.Z = matrix[2][2];
 
-    success = success && cmsWriteTag(hICC, cmsSigRedColorantTag,   (void*) &Colorants.Red);
-    success = success && cmsWriteTag(hICC, cmsSigGreenColorantTag, (void*) &Colorants.Green);
-    success = success && cmsWriteTag(hICC, cmsSigBlueColorantTag,  (void*) &Colorants.Blue);
+    success = success && cmsWriteTag(hICC, cmsSigRedColorantTag, (void *)&Colorants.Red);
+    success = success && cmsWriteTag(hICC, cmsSigGreenColorantTag, (void *)&Colorants.Green);
+    success = success && cmsWriteTag(hICC, cmsSigBlueColorantTag, (void *)&Colorants.Blue);
 
     // use gamma tone curve
-    cmsToneCurve* tone = cmsBuildGamma(0, useLinearCurve ? 1.0 : iccGamma);
+    cmsToneCurve *tone = cmsBuildGamma(0, useLinearCurve ? 1.0 : iccGamma);
 
-    success = success && cmsWriteTag(hICC, cmsSigRedTRCTag, (void*)tone);
-    success = success && cmsLinkTag (hICC, cmsSigGreenTRCTag, cmsSigRedTRCTag);
-    success = success && cmsLinkTag (hICC, cmsSigBlueTRCTag, cmsSigRedTRCTag);
+    success = success && tone && cmsWriteTag(hICC, cmsSigRedTRCTag, (void *)tone);
+    success = success && cmsLinkTag(hICC, cmsSigGreenTRCTag, cmsSigRedTRCTag);
+    success = success && cmsLinkTag(hICC, cmsSigBlueTRCTag, cmsSigRedTRCTag);
 
     if (tone)
         cmsFreeToneCurve(tone);
@@ -676,160 +623,129 @@ void createICC(const char* profName, dng_matrix_3by3 &matrix)
         cmsCloseProfile(hICC);
 
     if (!success)
-        std::cerr << "Error saving \"" << fName << "\" file!" << std::endl;
+        throw std::runtime_error("Error saving ICC profile: " + fName);
 }
 
-void createDualDCP(const char* profName, uint32 light1, dng_matrix_3by3 &matrix1, dng_vector_3 &wp1,
-                                         uint32 light2, dng_matrix_3by3 &matrix2, dng_vector_3 &wp2)
+void createDualDCP(const char *profName, uint32 light1, dcp::Matrix3 &matrix1, dcp::Vector3 &wp1, uint32 light2,
+                   dcp::Matrix3 &matrix2, dcp::Vector3 &wp2)
 {
-    std::string name = makeName(profName);
-    std::string dcpName = makeDcpName(profName);
-
+    const std::string name = makeName(profName);
     std::cout << "   Creating \"" << name << "\" DCP profile" << std::endl;
 
-    bool success = true;
-
-    // build colour matrix
-    dng_matrix_3by3 cm1 = wp1.AsDiagonal() * Invert(matrix1);
-    dng_matrix_3by3 cm2 = wp2.AsDiagonal() * Invert(matrix2);
-    dng_tone_curve linear;
-
-    // populate the profile
-    dng_camera_profile dcp;
-
-    dcp.SetName(dcpName.c_str());
-    dcp.SetColorMatrix1(cm1);
-    dcp.SetColorMatrix2(cm2);
-    dcp.SetForwardMatrix1(matrix1);
-    dcp.SetForwardMatrix2(matrix2);
-    dcp.SetCalibrationIlluminant1(light1);
-    dcp.SetCalibrationIlluminant2(light2);
-    dcp.SetUniqueCameraModelRestriction(cameraModel.c_str());
-    dcp.SetCopyright("Free to use");
-    dcp.SetEmbedPolicy(pepNoRestrictions);
+    dcp::Profile profile;
+    profile.name = makeDcpName(profName);
+    profile.colorMatrix1 = wp1.AsDiagonal() * dcp::inverse(matrix1);
+    profile.colorMatrix2 = wp2.AsDiagonal() * dcp::inverse(matrix2);
+    profile.forwardMatrix1 = matrix1;
+    profile.forwardMatrix2 = matrix2;
+    profile.illuminant1 = static_cast<uint16_t>(light1);
+    profile.illuminant2 = static_cast<uint16_t>(light2);
+    profile.cameraModel = cameraModel;
+    profile.copyright = "Free to use";
+    profile.embedPolicy = 3; // No restrictions
     if (useLinearCurve)
-        dcp.SetToneCurve(linear);
+        profile.toneCurve = {{0.0, 0.0}, {1.0, 1.0}};
 
-    // write it to a file
-    std::string fName = name + ".DCP";
-    correctFileName(fName);
-    try
-    {
-        dng_file_stream fs(fName.c_str(), true);
-        tiff_dng_extended_color_profile writer(dcp);
-        writer.Put(fs);
-        fs.Flush();
-    }
-    catch (...)
-    {
-        std::cerr << "Error saving \"" << fName << "\" file!" << std::endl;
-    }
+    std::string fileName = name + ".DCP";
+    correctFileName(fileName);
+    profile.write(fileName);
 }
 
-void createDCP(const char* profName, uint32 light, dng_matrix_3by3 &matrix, dng_vector_3 &wp)
+void createDCP(const char *profName, uint32 light, dcp::Matrix3 &matrix, dcp::Vector3 &wp)
 {
-    std::string name = makeName(profName);
-    std::string dcpName = makeDcpName(profName);
-
+    const std::string name = makeName(profName);
     std::cout << "   Creating \"" << name << "\" DCP profile" << std::endl;
 
-    bool success = true;
-
-    // build colour matrix
-    dng_matrix_3by3 cm = wp.AsDiagonal() * Invert(matrix);
-    dng_tone_curve linear;
-
-    // populate the profile
-    dng_camera_profile dcp;
-
-    dcp.SetName(dcpName.c_str());
-    dcp.SetColorMatrix1(cm);
-    dcp.SetForwardMatrix1(matrix);
-    dcp.SetCalibrationIlluminant1(light);
-    dcp.SetUniqueCameraModelRestriction(cameraModel.c_str());
-    dcp.SetCopyright("Free to use");
-    dcp.SetEmbedPolicy(pepNoRestrictions);
+    dcp::Profile profile;
+    profile.name = makeDcpName(profName);
+    profile.colorMatrix1 = wp.AsDiagonal() * dcp::inverse(matrix);
+    profile.forwardMatrix1 = matrix;
+    profile.illuminant1 = static_cast<uint16_t>(light);
+    profile.cameraModel = cameraModel;
+    profile.copyright = "Free to use";
+    profile.embedPolicy = 3; // No restrictions
     if (useLinearCurve)
-        dcp.SetToneCurve(linear);
+        profile.toneCurve = {{0.0, 0.0}, {1.0, 1.0}};
 
-    // write it to a file
-    std::string fName = name + ".DCP";
-    correctFileName(fName);
-    try
-    {
-        dng_file_stream fs(fName.c_str(), true);
-        tiff_dng_extended_color_profile writer(dcp);
-        writer.Put(fs);
-        fs.Flush();
-    }
-    catch (...)
-    {
-        std::cerr << "Error saving \"" << fName << "\" file!" << std::endl;
-    }
+    std::string fileName = name + ".DCP";
+    correctFileName(fileName);
+    profile.write(fileName);
 }
 
-void printUsage(char* appName)
+void printUsage(char *appName)
 {
-    fprintf(stderr,"Usage: %s -gikls [gamma] <dcr>\n", appName);
-    fprintf(stderr,"    -g - specifies manual gamma value for ICC profile curve (default 1.8) - ignored for -l flag\n");
-    fprintf(stderr,"    -i - generates .ICC profiles (DCPs is not specified)\n");
-    fprintf(stderr,"    -k - uses Kodak old ERIMM primaries as opposed to ProPhoto RGB\n");
-    fprintf(stderr,"    -l - generates DCP/ICC profiles with linear curve as opposed to Adobe standard or gamma in ICC\n");
-    fprintf(stderr,"    -s - generates profiles from standard matrices as opposed to unique for this camera\n\n");
+    fprintf(stderr, "Usage: %s -gikls [gamma] <dcr>\n", appName);
+    fprintf(stderr,
+            "    -g - specifies manual gamma value for ICC profile curve (default 1.8) - ignored for -l flag\n");
+    fprintf(stderr, "    -i - generates .ICC profiles (DCPs is not specified)\n");
+    fprintf(stderr, "    -k - uses Kodak old ERIMM primaries as opposed to ProPhoto RGB\n");
+    fprintf(stderr,
+            "    -l - generates DCP/ICC profiles with linear curve as opposed to Adobe standard or gamma in ICC\n");
+    fprintf(stderr, "    -s - generates profiles from standard matrices as opposed to unique for this camera\n\n");
 }
 
 int main(int argc, char *argv[])
+try
 {
-    if ((argc != 2 && argc != 3 && argc != 4)
-        || ((argc == 3 || argc ==4) && *argv[1] != '-'))
+    if ((argc != 2 && argc != 3 && argc != 4) || ((argc == 3 || argc == 4) && *argv[1] != '-'))
     {
         printUsage(argv[0]);
         return 1;
     }
 
     // parse parameters
-    if (argc == 3)
+    bool gammaSpecified = false;
+    if (argc >= 3)
     {
-        char *param = argv[1]+1;
+        char *param = argv[1] + 1;
 
         while (*param)
         {
             switch (*param)
             {
-                case 'g':
-                    if (argc != 4)
-                    {
-                        printUsage(argv[0]);
-                        return 1;
-                    }
-                    iccGamma = atof(argv[0]);
-                    break;
-
-                case 'i':
-                    doICC = true;
-                    break;
-
-                case 'k':
-                    useKodakMatrix = true;
-                    break;
-
-                case 'l':
-                    useLinearCurve = true;
-                    break;
-
-                case 's':
-                    doStandard = true;
-                    break;
-
-                default:
+            case 'g':
+                if (argc != 4)
+                {
                     printUsage(argv[0]);
                     return 1;
+                }
+                gammaSpecified = true;
+                iccGamma = number(argv[2]);
+                if (iccGamma <= 0.0)
+                    throw std::runtime_error("Gamma must be positive");
+                break;
+
+            case 'i':
+                doICC = true;
+                break;
+
+            case 'k':
+                useKodakMatrix = true;
+                break;
+
+            case 'l':
+                useLinearCurve = true;
+                break;
+
+            case 's':
+                doStandard = true;
+                break;
+
+            default:
+                printUsage(argv[0]);
+                return 1;
             }
             param++;
         }
     }
 
-    char* dcr_name = argv[argc-1];
+    if (argc == 4 && !gammaSpecified)
+    {
+        printUsage(argv[0]);
+        return 1;
+    }
+
+    char *dcr_name = argv[argc - 1];
 
     if (processDcr(dcr_name))
     {
@@ -843,29 +759,28 @@ int main(int argc, char *argv[])
             if (doICC)
             {
                 // create ICCs
-                createICC("Daylight Standard",    stdMatrixDaylight);
-                createICC("Tungsten Standard",    stdMatrixTungsten);
+                createICC("Daylight Standard", stdMatrixDaylight);
+                createICC("Tungsten Standard", stdMatrixTungsten);
                 createICC("Fluorescent Standard", stdMatrixFluorescent);
-                createICC("Flash Standard",       stdMatrixFlash);
+                createICC("Flash Standard", stdMatrixFlash);
             }
             else
             {
                 // create dual illuminant DCP
-                createDualDCP("Daylight/Tungsten Standard",
-                              lsD55,         stdMatrixDaylight,
-                                             stdWhiteDaylight.MaxEntry()>0 ? stdWhiteDaylight : uniqueWhiteDaylight,
-                              lsTungsten,    stdMatrixTungsten,
-                                             stdWhiteTungsten.MaxEntry()>0 ? stdWhiteTungsten : uniqueWhiteTungsten);
+                createDualDCP("Daylight/Tungsten Standard", 20, stdMatrixDaylight,
+                              stdWhiteDaylight.MaxEntry() > 0 ? stdWhiteDaylight : uniqueWhiteDaylight, 3,
+                              stdMatrixTungsten,
+                              stdWhiteTungsten.MaxEntry() > 0 ? stdWhiteTungsten : uniqueWhiteTungsten);
 
                 // create single illuminant DCPs
-                createDCP("Daylight Standard",    lsD55,         stdMatrixDaylight,
-                          stdWhiteDaylight.MaxEntry()>0 ? stdWhiteDaylight : uniqueWhiteDaylight);
-                createDCP("Tungsten Standard",    lsTungsten,
-                          stdMatrixTungsten,    stdWhiteTungsten.MaxEntry()>0 ? stdWhiteTungsten : uniqueWhiteTungsten);
-                createDCP("Fluorescent Standard", lsFluorescent, stdMatrixFluorescent,
-                          stdWhiteFluorescent.MaxEntry()>0 ? stdWhiteFluorescent : uniqueWhiteFluorescent);
-                createDCP("Flash Standard",       lsD65,         stdMatrixFlash,
-                          stdWhiteFlash.MaxEntry()>0 ? stdWhiteFlash : uniqueWhiteFlash);
+                createDCP("Daylight Standard", 20, stdMatrixDaylight,
+                          stdWhiteDaylight.MaxEntry() > 0 ? stdWhiteDaylight : uniqueWhiteDaylight);
+                createDCP("Tungsten Standard", 3, stdMatrixTungsten,
+                          stdWhiteTungsten.MaxEntry() > 0 ? stdWhiteTungsten : uniqueWhiteTungsten);
+                createDCP("Fluorescent Standard", 2, stdMatrixFluorescent,
+                          stdWhiteFluorescent.MaxEntry() > 0 ? stdWhiteFluorescent : uniqueWhiteFluorescent);
+                createDCP("Flash Standard", 21, stdMatrixFlash,
+                          stdWhiteFlash.MaxEntry() > 0 ? stdWhiteFlash : uniqueWhiteFlash);
             }
 
             std::cout << "...Done" << std::endl;
@@ -877,22 +792,22 @@ int main(int argc, char *argv[])
             if (doICC)
             {
                 // create ICCs
-                createICC("Daylight Unique",    uniqueMatrixDaylight);
-                createICC("Tungsten Unique",    uniqueMatrixTungsten);
+                createICC("Daylight Unique", uniqueMatrixDaylight);
+                createICC("Tungsten Unique", uniqueMatrixTungsten);
                 createICC("Fluorescent Unique", uniqueMatrixFluorescent);
-                createICC("Flash Unique",       uniqueMatrixFlash);
+                createICC("Flash Unique", uniqueMatrixFlash);
             }
             else
             {
                 // create dual illuminant DCP
-                createDualDCP("Daylight/Tungsten Unique", lsD55,      uniqueMatrixDaylight, uniqueWhiteDaylight,
-                                                          lsTungsten, uniqueMatrixTungsten, uniqueWhiteTungsten);
+                createDualDCP("Daylight/Tungsten Unique", 20, uniqueMatrixDaylight, uniqueWhiteDaylight, 3,
+                              uniqueMatrixTungsten, uniqueWhiteTungsten);
 
                 // create single illuminant DCPs
-                createDCP("Daylight Unique",    lsD55,          uniqueMatrixDaylight,    uniqueWhiteDaylight);
-                createDCP("Tungsten Unique",    lsTungsten,     uniqueMatrixTungsten,    uniqueWhiteTungsten);
-                createDCP("Fluorescent Unique", lsFluorescent,  uniqueMatrixFluorescent, uniqueWhiteFluorescent);
-                createDCP("Flash Unique",       lsD65,          uniqueMatrixFlash,       uniqueWhiteFlash);
+                createDCP("Daylight Unique", 20, uniqueMatrixDaylight, uniqueWhiteDaylight);
+                createDCP("Tungsten Unique", 3, uniqueMatrixTungsten, uniqueWhiteTungsten);
+                createDCP("Fluorescent Unique", 2, uniqueMatrixFluorescent, uniqueWhiteFluorescent);
+                createDCP("Flash Unique", 21, uniqueMatrixFlash, uniqueWhiteFlash);
             }
 
             std::cout << "...Done" << std::endl;
@@ -902,4 +817,9 @@ int main(int argc, char *argv[])
         return 1;
 
     return 0;
+}
+catch (const std::exception &error)
+{
+    std::cerr << "Error: " << error.what() << std::endl;
+    return 1;
 }

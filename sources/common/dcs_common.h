@@ -24,12 +24,12 @@
 #define DCS_COMMON_H
 
 // check that we are not with IDA and those have not been defined already
-#if !defined _PRO_H && !defined __dng_types__
-typedef short              int16;
-typedef unsigned short     uint16;
-typedef int                int32;
-typedef unsigned int       uint32;
-typedef long long          int64;
+#if !defined _PRO_H
+typedef short int16;
+typedef unsigned short uint16;
+typedef int int32;
+typedef unsigned int uint32;
+typedef long long int64;
 typedef unsigned long long uint64;
 #endif
 
@@ -59,4 +59,3 @@ uint64 fromBigEndian64(uint64 ulValue);
 void setByteOrder(E_BYTE_ORDER byteOrder);
 
 #endif
-

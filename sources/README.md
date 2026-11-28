@@ -2,7 +2,7 @@
 
 All the tools that I have devised are written in C/C++. They range from tools to support reverse engineering Kodak camera firmwares and DSP to the sensor remap and extraction of built in profiles.
 
-Most of the sources were moved to CMake built system with a few remaining utilities still using Microsoft Visual C++ 2017 project files. See appropriate build instruction in relevant source folders for more details.
+The applications and utilities use CMake. See the relevant source folders for component-specific dependencies and build instructions.
 
 The list of all the tools:
 
@@ -15,4 +15,27 @@ The list of all the tools:
 * [icc2dcp](icc2dcp) - converts matrix .ICC to matrix .DCP profile (used by Adobe Lightroom/ACR)
 * [dcrdcpwb](dcrdcpwb) - white balance utility. It can extract built in white balance presets as temperature/tint for given .DCP profile and .DCR file or convert between temperature/tint and camera WB multipliers.
 * [dcrprofile](dcrprofile) - extracts built in matrix profiles from .DCR raw files into either .ICC or .DCP formats
-* [dng_sdk](dng_sdk) - modifications to DNG SDK (1.3) to make functionality for profile related tools possible
+
+## Building utilities
+
+Requires CMake 3.17 or newer and a C++17 compiler. From the repository root:
+
+```sh
+cmake -S sources/dcrdcpwb -B sources/dcrdcpwb/build
+cmake --build sources/dcrdcpwb/build --config Release --parallel
+```
+
+Binaries are copied to `sources/bin/<platform>`: `Darwin` on macOS, `Windows` on Windows, and `Linux` on Linux. Use the same pattern for `dcrprofile`, `dcrutils`, `icc2dcp`, and `ifutils`.
+
+`dcrprofile` and `icc2dcp` require a prebuilt static Little CMS library. Pass `-DLCMS2_ROOT=/path/to/lcms2` when configuring if it is not found automatically.
+
+Build all projects together:
+
+```sh
+cmake -S sources -B build/all
+cmake --build build/all --config Release --parallel
+```
+
+To select specific groups, enable one or more of `BUILD_UTILS`, `BUILD_DCSREMAP`, `BUILD_WCX`, or `BUILD_IDA`. With none enabled, all projects build. For command-line utilities only, add `-DBUILD_UTILS=ON`.
+
+DCSRemap needs `CMAKE_PREFIX_PATH` set for Qt, LibRaw and TBB. IDA needs CMake 3.25 or newer and `-DIDA_ROOT_DIR=/path/to/ida-sdk-9.5`.

@@ -20,69 +20,54 @@
     MA 02110-1301, USA.
 */
 #include <iostream>
+#include <cmath>
+#include <cstring>
+#include <cerrno>
+#include <stdexcept>
+#include <vector>
+#include <set>
+
+#include "dcp_profile.h"
 #include <stdio.h>
 #include <stdlib.h>
-#include <io.h>
-#include <fcntl.h>
 #include <string>
 
-#define CMS_DLL
 #include <lcms2.h>
 
-#include "dng_camera_profile.h"
-#include "dng_file_stream.h"
-#include "dng_image_writer.h"
-#include "dng_matrix.h"
+namespace
+{
+double number(const char *value)
+{
+    char *end = nullptr;
+    errno = 0;
+    const double result = std::strtod(value, &end);
+    if (end == value || *end != '\0' || errno == ERANGE || !std::isfinite(result))
+        throw std::runtime_error(std::string("Invalid numeric value: ") + value);
+    return result;
+}
+} // namespace
 
 typedef unsigned char byte;
 
-dng_matrix_3by3 matrix;
+dcp::Matrix3 matrix;
 std::string cameraModel;
 std::string copyright;
 std::string description;
 
-dng_vector_3 cameraWhite;
+dcp::Vector3 cameraWhite;
 
-dng_vector_3 D50XYZ(cmsD50X, cmsD50Y, cmsD50Z);
+dcp::Vector3 D50XYZ(cmsD50X, cmsD50Y, cmsD50Z);
 
-dng_matrix_3by3 getAdaptationMatrix(const dng_vector_3 &whiteFrom,
-						            const dng_vector_3 &whiteTo)
+dcp::Matrix3 getAdaptationMatrix(const dcp::Vector3 &whiteFrom, const dcp::Vector3 &whiteTo)
 {
-	
-	// Use the linearized Bradford adaptation matrix.
-	dng_matrix_3by3 Mb ( 0.8951,  0.2664, -0.1614,
-		 		        -0.7502,  1.7135,  0.0367,
-		  			     0.0389, -0.0685,  1.0296);
-	
-	dng_vector_3 w1 = Mb * whiteFrom;
-	dng_vector_3 w2 = Mb * whiteTo;
-	
-	// Negative white coordinates are kind of meaningless.
-	w1 [0] = Max_real64 (w1 [0], 0.0);
-	w1 [1] = Max_real64 (w1 [1], 0.0);
-	w1 [2] = Max_real64 (w1 [2], 0.0);
-	
-	w2 [0] = Max_real64 (w2 [0], 0.0);
-	w2 [1] = Max_real64 (w2 [1], 0.0);
-	w2 [2] = Max_real64 (w2 [2], 0.0);
-
-	// Limit scaling to something reasonable.
-	dng_matrix_3by3 A;
-	
-	A [0] [0] = Pin_real64 (0.1, w1 [0] > 0.0 ? w2 [0] / w1 [0] : 10.0, 10.0);
-	A [1] [1] = Pin_real64 (0.1, w1 [1] > 0.0 ? w2 [1] / w1 [1] : 10.0, 10.0);
-	A [2] [2] = Pin_real64 (0.1, w1 [2] > 0.0 ? w2 [2] / w1 [2] : 10.0, 10.0);
-		
-	dng_matrix_3by3 B = Invert (Mb) * A * Mb;
-	
-	return B;
+    return dcp::adaptationMatrix(whiteFrom, whiteTo);
 }
 
-bool processIcc(char* iccFileName)
+bool processIcc(char *iccFileName)
 {
     bool success = true;
     cmsHPROFILE hICC = cmsOpenProfileFromFile(iccFileName, "r");
-    
+
     if (!hICC)
     {
         std::cerr << "Error reading \"" << iccFileName << "\" ICC profile!" << std::endl;
@@ -96,14 +81,15 @@ bool processIcc(char* iccFileName)
     }
     else
     {
-        char buf[512];
-        
+        char buf[512] = {};
+
         cmsGetProfileInfoASCII(hICC, cmsInfoDescription, "en", "US", buf, 512);
         description = buf;
+        buf[0] = '\0';
         cmsGetProfileInfoASCII(hICC, cmsInfoCopyright, "en", "US", buf, 512);
         copyright = buf;
         copyright += " Converted by icc2dcp (c) Alexey Danilchenko";
-        
+
         // read matrix
         cmsCIEXYZ *xyz = 0;
 
@@ -144,20 +130,20 @@ bool processIcc(char* iccFileName)
             success = false;
         }
     }
-    
+
     // adapt matrix to D50 XYZ
     if (success)
     {
         // get max white XYZ (whitepoint)
-        dng_vector_3 maxRGB(1,1,1);
-        dng_vector wp = matrix * maxRGB;
+        dcp::Vector3 maxRGB(1, 1, 1);
+        dcp::Vector3 wp = matrix * maxRGB;
 
         // adaptation
         matrix = getAdaptationMatrix(wp, D50XYZ) * matrix;
     }
-    
+
     cmsCloseProfile(hICC);
-    
+
     return success;
 }
 
@@ -172,92 +158,76 @@ void correctFileName(std::string &fileName)
     }
 }
 
-
-void createDCP(const char* profName, dng_tone_curve *curve=0, const char* curveName=0)
+void createDCP(const char *profName, bool linearCurve = false)
 {
-    std::string name = cameraModel;
-    name += ' ';
-    name += profName;
-    if (curve && curveName)
-    {
-        name += ' ';
-        name += curveName;
-    }
+    std::string name = cameraModel + ' ' + profName;
+    if (linearCurve)
+        name += " Linear";
 
     std::cout << "   Creating \"" << name << "\" DCP profile" << std::endl;
 
-    // build colour matrix
-    dng_matrix_3by3 cm = cameraWhite.AsDiagonal() * Invert(matrix);
-    
-    // populate the profile
-    dng_camera_profile dcp;
+    dcp::Profile profile;
+    profile.name = name;
+    profile.colorMatrix1 = cameraWhite.AsDiagonal() * dcp::inverse(matrix);
+    profile.forwardMatrix1 = matrix;
+    profile.illuminant1 = 21; // D65
+    profile.cameraModel = cameraModel;
+    profile.copyright = copyright;
+    profile.embedPolicy = 3; // No restrictions
+    if (linearCurve)
+        profile.toneCurve = {{0.0, 0.0}, {1.0, 1.0}};
 
-    dcp.SetName(name.c_str());
-    dcp.SetColorMatrix1(cm);
-    dcp.SetForwardMatrix1(matrix);
-    dcp.SetCalibrationIlluminant1(lsD65);
-    dcp.SetUniqueCameraModelRestriction(cameraModel.c_str());
-    dcp.SetCopyright(copyright.c_str());
-    dcp.SetEmbedPolicy(pepNoRestrictions);
-    if (curve)
-        dcp.SetToneCurve(*curve);
-    
-    // write it to a file 
-    std::string fName = name + ".DCP";
-    correctFileName(fName);
-    try
-    {
-        dng_file_stream fs(fName.c_str(), true);
-        tiff_dng_extended_color_profile writer(dcp);
-        writer.Put(fs);
-		fs.Flush();
-    }
-    catch (...) 
-    {
-        std::cerr << "Error saving \"" << fName << "\" file!" << std::endl;
-    }
+    std::string fileName = name + ".DCP";
+    correctFileName(fileName);
+    profile.write(fileName);
 }
 
 int main(int argc, char *argv[])
+try
 {
     if (argc != 7)
     {
-        fprintf(stderr,"Converts input (camera) shaper .ICC profile to .DCP profile for Adobe ACR/Lightroom\n");
-        fprintf(stderr,"Usage: %s <in file> <DCP profile description> <R> <G> <B> <DCP Camera Model>\n", argv[0]);
-        fprintf(stderr,"    <in file>          - input .ICC file - should be shaper profile\n");
-        fprintf(stderr,"    <DCP description>  - output profile description (will be used to build filename)\n");
-        fprintf(stderr,"    <R>,<G>,<B>        - red, green and blue levels of camera white\n");
-        fprintf(stderr,"    <DCP Camera Model> - string describing DCP camera model. For Kodaks examples are:\n");
-        fprintf(stderr,"                              Kodak ProBack645\n");
-        fprintf(stderr,"                              Kodak DCS Pro SLR/n\n");
-        fprintf(stderr,"                              Kodak DCS Pro SLR/c\n");
+        fprintf(stderr, "Converts input (camera) shaper .ICC profile to .DCP profile for Adobe ACR/Lightroom\n");
+        fprintf(stderr, "Usage: %s <in file> <DCP profile description> <R> <G> <B> <DCP Camera Model>\n", argv[0]);
+        fprintf(stderr, "    <in file>          - input .ICC file - should be shaper profile\n");
+        fprintf(stderr, "    <DCP description>  - output profile description (will be used to build filename)\n");
+        fprintf(stderr, "    <R>,<G>,<B>        - red, green and blue levels of camera white\n");
+        fprintf(stderr, "    <DCP Camera Model> - string describing DCP camera model. For Kodaks examples are:\n");
+        fprintf(stderr, "                              Kodak ProBack645\n");
+        fprintf(stderr, "                              Kodak DCS Pro SLR/n\n");
+        fprintf(stderr, "                              Kodak DCS Pro SLR/c\n");
         return 1;
     }
-    
-    char* icc_name = argv[1];
-    char* dcr_prof_decr = argv[2];
+
+    char *icc_name = argv[1];
+    char *dcr_prof_decr = argv[2];
 
     cameraModel = argv[6];
 
-    cameraWhite[0] = atof(argv[3]);
-    cameraWhite[1] = atof(argv[4]);
-    cameraWhite[2] = atof(argv[5]);
-    
-    if (cameraWhite[0]<=0 || cameraWhite[1]<=0 || cameraWhite[2]<=0)
+    cameraWhite[0] = number(argv[3]);
+    cameraWhite[1] = number(argv[4]);
+    cameraWhite[2] = number(argv[5]);
+
+    if (cameraWhite[0] <= 0 || cameraWhite[1] <= 0 || cameraWhite[2] <= 0)
     {
         std::cerr << "Invalid white level specified!" << std::endl;
         return 1;
     }
-    
-    if (processIcc(icc_name))
+
+    if (!processIcc(icc_name))
+        return 1;
     {
         // create single illuminant DCPs
         createDCP(dcr_prof_decr);
-        
+
         // create linear curve profile
-        dng_tone_curve linear;
-        createDCP(dcr_prof_decr, &linear, "Linear");
+        createDCP(dcr_prof_decr, true);
     }
 
     return 0;
+}
+catch (const std::exception &error)
+{
+    std::cerr << "Error: " << error.what() << std::endl;
+    return 1;
 }
