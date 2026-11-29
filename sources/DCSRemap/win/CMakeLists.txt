@@ -7,8 +7,8 @@ target_sources(DCSRemap PRIVATE
     DCSRemap.rc
 )
 
-qt5_import_plugins(DCSRemap
-    INCLUDE Qt::QWindowsIntegrationPlugin
+qt6_import_plugins(DCSRemap
+    INCLUDE Qt6::QWindowsIntegrationPlugin
 )
 
 # Frameworks
@@ -37,9 +37,9 @@ function(copy_libraries _target)
     endforeach()
 endfunction()
 
-# Qt5 plugins
+# Qt6 plugins
 # based on code from CMake's QtDialog/CMakeLists.txt
-macro(copy_qt5_plugin _target _qt_plugin_name)
+macro(copy_qt6_plugin _target _qt_plugin_name)
     get_target_property(_qt_plugin_path "${_qt_plugin_name}" LOCATION)
     if(EXISTS "${_qt_plugin_path}")
         get_filename_component(_qt_plugin_file "${_qt_plugin_path}" NAME)
@@ -56,7 +56,7 @@ macro(copy_qt5_plugin _target _qt_plugin_name)
 endmacro()
 
 function(copy_qt_plugins _target)
-    copy_qt5_plugin(${_target} "Qt5::QWindowsIntegrationPlugin")
+    copy_qt6_plugin(${_target} "Qt6::QWindowsIntegrationPlugin")
 endfunction()
 
 # Extras

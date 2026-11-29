@@ -1,0 +1,181 @@
+name: Build one component
+
+on:
+  workflow_call:
+    inputs:
+      component:
+        required: true
+        type: string
+      version:
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  libraw:
+    name: Resolve the latest LibRaw release
+    if: inputs.component == 'dcsremap'
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.latest.outputs.version }}
+    steps:
+      - id: latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version=$(gh api repos/LibRaw/LibRaw/releases/latest --jq .tag_name)
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Unexpected LibRaw release tag: $version" >&2
+            exit 1
+          fi
+          printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: ${{ inputs.component }} / ${{ matrix.platform }}
+    needs: libraw
+    if: ${{ !cancelled() && (needs.libraw.result == 'success' || needs.libraw.result == 'skipped') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2022
+            platform: windows-x64
+            utils_triplet: x64-windows-static
+            tbb_sha256: e1b2373f25558bf47d16b4c89cf0a31e6689aaf7221400d209e8527afc7c9eee
+          - os: macos-26
+            platform: macos-arm64
+            utils_triplet: arm64-osx
+            # Homebrew 2022.3.0 arm64_tahoe bottle. The upstream Mac archive is x86_64.
+            tbb_sha256: cc9fcdb5dd902f43174d0da933d9fd5cbefbc0a64782564b5b8193abc627ec0f
+    runs-on: ${{ matrix.os }}
+    env:
+      VCPKG_BINARY_SOURCES: clear;files,${{ github.workspace }}/.cache/vcpkg,readwrite
+      VCPKG_DISABLE_METRICS: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Git represents shared common/ folders as symlinks; Windows checkout
+          # may materialize them as text. Build.cmake repairs those tracked links.
+          persist-credentials: false
+      - name: Install Qt
+        if: inputs.component == 'dcsremap'
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.12.0'
+          cache: true
+          # Match C3CPlugins' aqt fix for the Qt 6.11+ Windows repository layout.
+          aqtsource: ${{ runner.os == 'Windows' && 'git+https://github.com/miurahr/aqtinstall@5a49f2b391ae8ee1d3c0dd87f8b33c1d49a4deb7' || '' }}
+      - name: Download prebuilt oneTBB
+        if: inputs.component == 'dcsremap'
+        shell: bash
+        env:
+          TBB_VERSION: '2022.3.0'
+          TBB_SHA256: ${{ matrix.tbb_sha256 }}
+        run: |
+          set -euo pipefail
+          mkdir -p .deps/tbb
+          cd .deps/tbb
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            archive="oneapi-tbb-$TBB_VERSION-win.zip"
+            curl --fail --location --silent --show-error --retry 3 \
+              "https://github.com/uxlfoundation/oneTBB/releases/download/v$TBB_VERSION/$archive" -o "$archive"
+          else
+            archive="tbb-$TBB_VERSION-arm64.bottle.tar.gz"
+            token=$(curl --fail --silent --show-error --retry 3 \
+              'https://ghcr.io/token?service=ghcr.io&scope=repository:homebrew/core/tbb:pull' | jq -er .token)
+            printf 'header = "Authorization: Bearer %s"\n' "$token" | \
+              curl --config - --fail --location --silent --show-error --retry 3 \
+                "https://ghcr.io/v2/homebrew/core/tbb/blobs/sha256:$TBB_SHA256" -o "$archive"
+          fi
+          digest=$(cmake -E sha256sum "$archive")
+          if [[ "${digest%% *}" != "$TBB_SHA256" ]]; then
+            echo "Checksum mismatch for $archive" >&2
+            exit 1
+          fi
+          cmake -E tar xf "$archive"
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            dylib=$(realpath "tbb/$TBB_VERSION/lib/libtbb.12.dylib")
+            # lipo takes the input file before the command; newer Xcode lipo
+            # rejects the legacy command-first order for -verify_arch.
+            lipo "$dylib" -verify_arch arm64
+            # Replace the bottle's Homebrew placeholder with the app-bundle install name.
+            install_name_tool -id '@rpath/libtbb.12.dylib' "$dylib"
+            codesign --force --sign - "$dylib"
+          fi
+      - name: Prepare LibRaw
+        if: inputs.component == 'dcsremap'
+        shell: bash
+        env:
+          LIBRAW_VERSION: ${{ needs.libraw.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p .deps/libraw
+          cd .deps/libraw
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            archive="LibRaw-$LIBRAW_VERSION-Win64.zip"
+            curl --fail --location --silent --show-error --retry 3 \
+              "https://www.libraw.org/data/$archive" -o "$archive"
+            cmake -E tar xf "$archive"
+          else
+            archive="LibRaw-$LIBRAW_VERSION.tar.gz"
+            curl --fail --location --silent --show-error --retry 3 \
+              "https://github.com/LibRaw/LibRaw/archive/refs/tags/$LIBRAW_VERSION.tar.gz" -o "$archive"
+            cmake -E tar xf "$archive"
+            # Match the local thread-safe static build, using the macOS SDK's zlib.
+            MACOSX_DEPLOYMENT_TARGET=26.0 make -C "LibRaw-$LIBRAW_VERSION" \
+              -f Makefile.dist -j"$(getconf _NPROCESSORS_ONLN)" CC=clang CXX=clang++ lib/libraw_r.a
+          fi
+      - name: Check out pinned vcpkg
+        if: inputs.component == 'dcs_utils'
+        uses: actions/checkout@v4
+        with:
+          repository: microsoft/vcpkg
+          ref: ba33ef1a2fb3c6519e819cd767bb8fd1677f1323
+          path: .deps/vcpkg
+          persist-credentials: false
+      - name: Cache compiled dependencies
+        if: inputs.component == 'dcs_utils'
+        uses: actions/cache@v4
+        with:
+          path: .cache/vcpkg
+          key: vcpkg-${{ matrix.os }}-${{ inputs.component }}-${{ hashFiles('.github/workflows/component.yml') }}
+      - name: Build dependencies
+        if: inputs.component == 'dcs_utils'
+        shell: bash
+        env:
+          UTILS_TRIPLET: ${{ matrix.utils_triplet }}
+        run: |
+          set -euo pipefail
+          mkdir -p .cache/vcpkg
+          if [ "$RUNNER_OS" = Windows ]; then
+            .deps/vcpkg/bootstrap-vcpkg.bat -disableMetrics
+          else
+            .deps/vcpkg/bootstrap-vcpkg.sh -disableMetrics
+          fi
+          .deps/vcpkg/vcpkg install "lcms:$UTILS_TRIPLET"
+      - name: Check out IDA 9.5 SDK
+        if: inputs.component == 'ida_plugins'
+        uses: actions/checkout@v4
+        with:
+          repository: HexRaysSA/ida-sdk
+          ref: 04c0a982c80fd08388e7a3c26ff711fc1c38344d
+          path: .deps/ida-sdk
+          persist-credentials: false
+      - name: Build and package
+        env:
+          COMPONENT: ${{ inputs.component }}
+          RELEASE_VERSION: ${{ inputs.version }}
+          LIBRAW_VERSION: ${{ needs.libraw.outputs.version }}
+          UTILS_TRIPLET: ${{ matrix.utils_triplet }}
+        run: cmake -P .github/ci/Build.cmake
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.component }}-${{ matrix.platform }}
+          path: |
+            dist/*.zip
+            dist/*.sha256
+          if-no-files-found: error
+          retention-days: 14

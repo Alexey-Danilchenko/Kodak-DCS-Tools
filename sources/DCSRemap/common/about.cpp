@@ -32,6 +32,7 @@
 About::About(QWidget *parent): QDialog(parent)
 {
     ui.setupUi(this);
+    ui.mainLabel->setText(ui.mainLabel->text().replace("@DCSREMAP_VERSION@", DCSREMAP_VERSION));
 }
 
 About::~About()

@@ -1,0 +1,136 @@
+name: Release components
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    if: >-
+      startsWith(github.event.release.tag_name, 'release-v') ||
+      startsWith(github.event.release.tag_name, 'ida_plugins-v') ||
+      startsWith(github.event.release.tag_name, 'wcx_plugin-v') ||
+      startsWith(github.event.release.tag_name, 'dcs_utils-v') ||
+      startsWith(github.event.release.tag_name, 'dcsremap-v')
+    runs-on: ubuntu-latest
+    outputs:
+      packages: ${{ steps.plan.outputs.packages }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Select packages from the release tag
+        id: plan
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          IMMUTABLE: ${{ github.event.release.immutable }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ ! "$RELEASE_TAG" =~ ^(release|ida_plugins|wcx_plugin|dcs_utils|dcsremap)-v([0-9]+\.[0-9]+(\.[0-9]+)?)$ ]]; then
+            echo 'Use release-v<version> or <component>-v<version>, with two or three version numbers.' >&2
+            exit 1
+          fi
+          if [[ "$IMMUTABLE" == true ]]; then
+            echo 'GitHub cannot attach assets to an immutable published release.' >&2
+            exit 1
+          fi
+          component=${BASH_REMATCH[1]}
+          version=${BASH_REMATCH[2]}
+
+          components="[\"$component\"]"
+          if [[ "$component" == release ]]; then
+            components='["ida_plugins","wcx_plugin","dcs_utils","dcsremap"]'
+          fi
+          dcsremap_version=
+          if [[ "$component" == release || "$component" == dcsremap ]]; then
+            dcsremap_version=$(head -n 1 sources/DCSRemap/VERSION.txt)
+            dcsremap_version=${dcsremap_version%$'\r'}
+            if [[ ! "$dcsremap_version" =~ ^[0-9]+(\.[0-9]+){0,3}$ ]]; then
+              echo 'Invalid version in sources/DCSRemap/VERSION.txt.' >&2
+              exit 1
+            fi
+            if [[ "$component" == dcsremap && "$version" != "$dcsremap_version" ]]; then
+              echo "DCSRemap tag version $version differs from VERSION.txt ($dcsremap_version)" >&2
+              exit 1
+            fi
+          fi
+
+          packages=$(jq -cn --argjson components "$components" --arg version "$version" \
+            --arg dcsremap_version "$dcsremap_version" \
+            '$components | map({component: ., version: (if . == "dcsremap" then $dcsremap_version else $version end)})')
+          printf 'packages=%s\n' "$packages" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: plan
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.packages) }}
+    uses: ./.github/workflows/component.yml
+    with:
+      component: ${{ matrix.component }}
+      version: ${{ matrix.version }}
+
+  attach:
+    needs: [plan, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: packages
+          merge-multiple: true
+      - name: Attach packages to the published release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          RELEASE_ID: ${{ github.event.release.id }}
+          PACKAGES: ${{ needs.plan.outputs.packages }}
+        shell: bash
+        working-directory: packages
+        run: |
+          set -euo pipefail
+          assets=()
+          package_rows=$(jq -r '.[] | [.component, .version] | @tsv' <<< "$PACKAGES")
+          while IFS=$'\t' read -r component version; do
+            for platform in windows-x64 macos-arm64; do
+              zip="$component-$version-$platform.zip"
+              sha256sum --check "$zip.sha256"
+              assets+=("$zip")
+            done
+          done <<< "$package_rows"
+
+          # Publish one checksum file for all packages instead of a .sha256
+          # asset per ZIP.
+          ( for asset in "${assets[@]}"; do sha256sum "$asset"; done ) > SHA256SUMS
+          assets+=("SHA256SUMS")
+
+          # A retry can resume an interrupted upload without replacing any assets.
+          gh api "repos/$GH_REPO/releases/$RELEASE_ID/assets" --paginate \
+            --jq '.[] | [.name, (.digest // "missing")] | @tsv' > existing-assets.tsv
+          pending=()
+          for asset in "${assets[@]}"; do
+            existing=$(awk -F '\t' -v name="$asset" '$1 == name { print $2 }' existing-assets.tsv)
+            if [[ -z "$existing" ]]; then
+              pending+=("$asset")
+            else
+              read -r digest _ < <(sha256sum "$asset")
+              if [[ "$existing" != "sha256:$digest" ]]; then
+                echo "Release already contains a different asset named $asset." >&2
+                exit 1
+              fi
+            fi
+          done
+          if (( ${#pending[@]} )); then
+            gh release upload "$RELEASE_TAG" "${pending[@]}"
+          fi

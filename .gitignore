@@ -3,3 +3,6 @@
 **/*.code-workspace
 **/.DS_Store
 **/bin
+/.deps/
+/.cache/
+/dist/

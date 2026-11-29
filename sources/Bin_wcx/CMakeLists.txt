@@ -46,7 +46,10 @@ elseif(NOT WIN32)
 endif()
 
 # install built plugins to bin directory
-set(CMAKE_INSTALL_PREFIX ${PROJECT_SOURCE_DIR}/bin/${CMAKE_SYSTEM_NAME}/kodakbinfw64)
+if(CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT)
+    set(CMAKE_INSTALL_PREFIX "${PROJECT_SOURCE_DIR}/bin/${CMAKE_SYSTEM_NAME}/kodakbinfw64"
+        CACHE PATH "Installation directory" FORCE)
+endif()
 if(WIN32)
     install(TARGETS kodakbinfw RUNTIME DESTINATION .)
 else()

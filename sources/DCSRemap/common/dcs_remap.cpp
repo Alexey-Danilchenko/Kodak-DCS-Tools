@@ -56,7 +56,7 @@
 #include "defects.h"
 #include "raw_image.h"
 
-#define APP_VERSION " v1.3"
+#define APP_VERSION " v" DCSREMAP_VERSION
 
 #define MAIN_TITLE APP_NAME APP_VERSION
 
@@ -163,8 +163,6 @@ static void setAdjustedScrollBarPos(QScrollBar *scrl, int value)
 
     scrl->setValue(value);
 }
-
-inline double log2(double x) { return log(x)/log(2.0); }
 
 inline uint16 blockSize(int index) { return uint16((index<<1)+4); }
 

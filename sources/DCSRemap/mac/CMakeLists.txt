@@ -1,5 +1,5 @@
 # MacOS X specific parts of DCSRemap project
-get_target_property(DCSRemap_VERSION DCSRemap VERSION)
+set(DCSRemap_VERSION "${PROJECT_VERSION}")
 
 set_target_properties(DCSRemap PROPERTIES
     MACOSX_BUNDLE                      TRUE
@@ -11,9 +11,9 @@ set_target_properties(DCSRemap PROPERTIES
     MACOSX_BUNDLE_INFO_STRING          "Sensor defect remap application for Kodak DCS Cameras"
     MACOSX_BUNDLE_LONG_VERSION_STRING  "${DCSRemap_VERSION}"
     MACOSX_BUNDLE_SHORT_VERSION_STRING "${DCSRemap_VERSION}"
-    MACOSX_BUNDLE_INFO_PLIST           ${CMAKE_SOURCE_DIR}/mac/Info.plist
-    # Since the dependencies are bundled as part of the build stages (and not at install-time), build with the install rpath
-    BUILD_WITH_INSTALL_RPATH           TRUE
+    MACOSX_BUNDLE_INFO_PLIST           ${CMAKE_CURRENT_SOURCE_DIR}/Info.plist
+    # Keep source library search paths until the post-build deployer copies dependencies.
+    BUILD_WITH_INSTALL_RPATH           FALSE
     INSTALL_RPATH                       "@executable_path/../Frameworks"
 )
 
@@ -56,9 +56,13 @@ macro(copy_imported_shared_lib _target _shared_target)
                 else()
                     get_target_property(_shared_imp_soname "${_shared_target}" IMPORTED_SONAME_RELEASE)
                 endif()
+                # Imported dependencies may provide only a Release configuration.
+                if(NOT _shared_imp_soname)
+                    get_target_property(_shared_imp_soname "${_shared_target}" IMPORTED_SONAME_RELEASE)
+                endif()
                 get_filename_component(_shared_soname "${_shared_imp_soname}" NAME)
                 get_filename_component(_shared_file "${_shared_target_location}" NAME)
-                if(NOT ${_shared_soname} STREQUAL ${_shared_file})
+                if(_shared_imp_soname AND NOT _shared_soname STREQUAL _shared_file)
                     add_custom_command(TARGET ${_target} POST_BUILD
                         COMMAND ${CMAKE_COMMAND} -E create_symlink
                             ${_shared_file}

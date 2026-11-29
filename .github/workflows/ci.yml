@@ -1,0 +1,27 @@
+name: Component builds
+
+on:
+  workflow_dispatch:
+    inputs:
+      component:
+        description: Bundle to build (no release is created)
+        type: choice
+        default: all
+        options: [all, ida_plugins, wcx_plugin, dcs_utils, dcsremap]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        component: ${{ fromJSON(inputs.component == 'all' && '["ida_plugins","wcx_plugin","dcs_utils","dcsremap"]' || format('["{0}"]', inputs.component)) }}
+    uses: ./.github/workflows/component.yml
+    with:
+      component: ${{ matrix.component }}

@@ -3,7 +3,8 @@ cmake_minimum_required(VERSION 3.17)
 # For MacOS only
 set(CMAKE_OSX_DEPLOYMENT_TARGET "26.0" CACHE STRING "Minimum OS X deployment version")
 
-project(DCSRemap)
+file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION.txt" DCSREMAP_VERSION LIMIT_COUNT 1)
+project(DCSRemap VERSION "${DCSREMAP_VERSION}" LANGUAGES CXX)
 
 # Search path for cmake modules
 list(APPEND CMAKE_MODULE_PATH "${PROJECT_SOURCE_DIR}/cmake/modules")
@@ -31,8 +32,12 @@ else()
     message("Couldn't find Qt")
 endif()
 
-# For LibRaw
-find_package(ZLIB)
+# Static LibRaw builds can require zlib linked by the application.
+option(DCSREMAP_LINK_ZLIB "Link zlib for LibRaw" ON)
+if(DCSREMAP_LINK_ZLIB)
+    find_package(ZLIB REQUIRED)
+    set(libraw_dependencies ZLIB::ZLIB)
+endif()
 
 # LibRaw
 find_package(LibRaw REQUIRED)
@@ -52,6 +57,7 @@ endif()
 
 # Main executable - no version for new macOS
 add_executable(DCSRemap)
+target_compile_definitions(DCSRemap PRIVATE DCSREMAP_VERSION="${PROJECT_VERSION}")
 
 # Add common include
 include_directories(common)
@@ -63,7 +69,7 @@ target_link_libraries(DCSRemap
                       Qt::Network
                       Qt::Xml
                       TBB::tbb
-                      ZLIB::ZLIB
+                      ${libraw_dependencies}
                       LibRaw::LibRaw)
 
 add_subdirectory(common)
@@ -83,7 +89,9 @@ copy_libraries(DCSRemap
                Qt::Widgets
                Qt::Network
                Qt::Xml
-               TBB::tbb)
+               TBB::tbb
+               LibRaw::LibRaw
+               ${libraw_dependencies})
 
 copy_qt_plugins(DCSRemap)
 

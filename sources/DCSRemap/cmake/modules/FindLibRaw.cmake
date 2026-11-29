@@ -38,7 +38,9 @@ find_path(LibRaw_INCLUDE_DIR libraw.h PATH_SUFFIXES libraw)
 
 find_library(LibRaw_LIBRARY NAMES raw_r libraw)
 
-find_file(_libraw_DLL libraw.dll PATH_SUFFIXES bin)
+if(WIN32)
+    find_file(_libraw_DLL NAMES raw_r.dll libraw.dll PATH_SUFFIXES bin)
+endif()
 
 IF(LibRaw_INCLUDE_DIR)
    FILE(READ ${LibRaw_INCLUDE_DIR}/libraw_version.h _libraw_version_content)
@@ -70,7 +72,7 @@ find_package_handle_standard_args(LibRaw
 
 # set plural vars and
 if(LibRaw_FOUND)
-   set(LibRaw_LIBRARIES ${Foo_LIBRARY})
+   set(LibRaw_LIBRARIES ${LibRaw_LIBRARY})
    set(LibRaw_INCLUDE_DIRS ${LibRaw_INCLUDE_DIR})
 
    mark_as_advanced(LibRaw_VERSION

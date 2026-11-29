@@ -24,7 +24,15 @@ For MS Visual Studio/C++ the last build step is slightly different as it needs t
 cmake --build --config Release .
 ```
 
-After the build succeeded the complete executable (or application bundle for Mac OS) with all dependencies will be in the build directory (build/Release for MS Visual C++). For MS VC++ the runtime redistributable may be needed on target platform (downloadable from Microsoft).
+The build copies the runtime libraries, Qt platform plugin, help and firmware
+into the build output. Run or debug the application directly from there; no
+install step is required. On macOS this is `build/DCSRemap.app`; with MS Visual
+C++ it is `build/Release/DCSRemap.exe` (or `build/Debug/DCSRemap.exe` for Debug).
+CI stages a separate copy of this output for release packaging; see
+[the release guide](../../RELEASING.md).
+
+The application version is defined in `VERSION.txt`. Update it before creating
+a `dcsremap-v<version>` release tag.
 
 Alternatively all can be build with CMake tools in VS.Code by opening this folder as a project (and setting up CMAKE_PREFIX_PATH as above).
 
