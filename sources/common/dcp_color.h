@@ -15,7 +15,7 @@ class Matrix3;
 
 class Vector3
 {
-  public:
+public:
     Vector3() = default;
     Vector3(double x, double y, double z) : values_{{x, y, z}}
     {
@@ -36,13 +36,13 @@ class Vector3
     void Scale(double factor);
     Matrix3 AsDiagonal() const;
 
-  private:
+private:
     std::array<double, 3> values_{};
 };
 
 class Matrix3
 {
-  public:
+public:
     Matrix3() = default;
     Matrix3(double a, double b, double c, double d, double e, double f, double g, double h, double i)
         : values_{{{{a, b, c}}, {{d, e, f}}, {{g, h, i}}}}
@@ -66,7 +66,7 @@ class Matrix3
     }
     void Scale(double factor);
 
-  private:
+private:
     std::array<std::array<double, 3>, 3> values_{};
 };
 
@@ -89,7 +89,7 @@ Point xyzToXY(const Vector3 &xyz);
 // matching the convention used by the original Kodak profile utilities.
 class Temperature
 {
-  public:
+public:
     Temperature(double kelvin, double tint);
     explicit Temperature(Point point);
     double TemperatureValue() const
@@ -102,7 +102,7 @@ class Temperature
     }
     Point xy() const;
 
-  private:
+private:
     double kelvin_;
     double tint_;
 };
@@ -114,14 +114,14 @@ double illuminantTemperature(std::uint16_t illuminant);
 // matrices describe the subsequent rendering transform and are not used here.
 class ColorSpec
 {
-  public:
+public:
     ColorSpec(const Matrix3 &matrix1, std::uint16_t illuminant1, const std::optional<Matrix3> &matrix2 = {},
               std::uint16_t illuminant2 = 0);
     Matrix3 ColorMatrix(Point white) const;
     Vector3 XYToNeutral(Point white) const;
     Point NeutralToXY(const Vector3 &neutral) const;
 
-  private:
+private:
     Matrix3 first_;
     Matrix3 second_;
     double temperature1_;
