@@ -1,6 +1,6 @@
 # Firmwares
 
-This directory contains all the custom firmwares that I produced with the corresponding changes and patches against previous versions. 
+This directory contains all the custom firmwares that I produced with the corresponding changes and patches against previous versions.
 
 Most patches if applied to main firmware are applied to _code segment, otherwise to DSP coff file inside the firmware. The details of all firmwares are given below.
 
@@ -8,14 +8,14 @@ Most patches if applied to main firmware are applied to _code segment, otherwise
 
 All the firmwares below can be downloaded by clicking on firmware title.
 
-__WARNING__: firmwares when updated in all Kodak cameras have to be updated twice (just like production firmwares). 
+__WARNING__: firmwares when updated in all Kodak cameras have to be updated twice (just like production firmwares).
 
 Firmwares with standalone service mode is no longer published here - they are still available as a part of DCSRemap and can be downloaded from there. Firmwares for ProBack 645 starting from version 3.3.8 support enabling service mode directly in camera and no longer need special firmware for remap.
 
 ## Proback 645 Firmwares
 
-### [Firmware 3.4.5.M for Proback 645 Mamiya](ProBack645/3.4.5M/PB645.BIN) 
-Firmware [sources (patches etc) are here](ProBack645/3.4.5M) - those are all incremental from previous firmware versions I have produced. 
+### [Firmware 3.4.5.M for Proback 645 Mamiya](ProBack645/3.4.5M/PB645.BIN)
+Firmware [sources (patches etc) are here](ProBack645/3.4.5M) - those are all incremental from previous firmware versions I have produced.
 
 The overall list of enhancements over Kodak 3.3.7 last official firmware:
 
@@ -45,36 +45,37 @@ The overall list of enhancements over Kodak 3.3.7 last official firmware:
 
    * Manual lenses are selected on the main screen in a similar way to white balances - via drop-down menu (it is faster and more convenient in a field):
 
-   ![Lens](http://www.aletan.com/img/s/v-10/p2700542434-2.jpg "image1")
+       <img src="images/manual-lens-dropdown.png" width="308" alt="ProBack 645M manual lens dropdown with 80mm f/1.9 selected">
 
    * The data for the selected lens is always present on the status screen (in this respect the layout of the screen has changed slightly to accommodate it):
 
-   ![Lens](http://www.aletan.com/img/s/v-10/p2700542431-2.jpg "image2")
+       <img src="images/manual-lens-status.png" width="308" alt="ProBack 645M status screen showing the selected 80mm f/1.9 lens">
 
    * You can make up and load your own list of lenses (up to 20 in total). The list can be loaded from _lens.txt_ file that has the following textual format (example):
 
-```
-    45mm f/3.5
-    80mm f/1.9
-    120mm f/4
-    150mm f/2.8
-```
-   The file should be copied to the CF card's root directory and loaded by selecting the appropriate menu item (see below)
+     ```
+     45mm f/3.5
+     80mm f/1.9
+     120mm f/4
+     150mm f/2.8
+     ```
+
+     The file should be copied to the CF card's root directory and loaded by selecting the appropriate menu item (see below)
 
    * Added menu Manual Lens Data
 
-   ![Lens](http://www.aletan.com/img/s/v-10/p2700542429-2.jpg "image3")
+       <img src="images/manual-lens-menu.png" width="308" alt="Manual Lens Data highlighted in the ProBack 645M main menu">
 
-   this now contains the options for loading user's manual lens list and resetting the list to the default configuration
+     this now contains the options for loading user's manual lens list and resetting the list to the default configuration
 
-   ![Lens](http://www.aletan.com/img/s/v-10/p2700542428-2.jpg "image4")
+       <img src="images/manual-lens-options.png" width="308" alt="Manual Lens Data options to load LENS.TXT or reset to defaults">
 
 
-### [Firmware 3.4.5A.M for Proback 645 Mamiya](ProBack645/3.4.5M_Alt/PB645.BIN) 
+### [Firmware 3.4.5A.M for Proback 645 Mamiya](ProBack645/3.4.5M_Alt/PB645.BIN)
 This firmware is an alternative implementation of the 3.4.5.M firmware and delivers the same functionality. It also changes a bit logic of state transitioning from 3.4.4A.M firmware to allow for earlier back availability to capture next message (that should help a bit with rapid nature of 645 DF/DF+ cameras). For more details see [firmware sources here](ProBack645/3.4.5M_Alt). It is only here for the curious and to show that a different approach operating firmware is very functional. For all normal users - use the standard 3.4.5.M firmware above. I however had used this firmware extensively without any problems.
 
-### [Firmware 3.4.0.CH for Proback 645 Contax/Hasselblad](ProBack645/3.4.0CH/PB645.BIN) 
-Firmware [sources are here](ProBack645/3.4.0CH) - those are all incremental from previous firmware versions I have produced. 
+### [Firmware 3.4.0.CH for Proback 645 Contax/Hasselblad](ProBack645/3.4.0CH/PB645.BIN)
+Firmware [sources are here](ProBack645/3.4.0CH) - those are all incremental from previous firmware versions I have produced.
 
 The overall list of enhancements:
 
@@ -93,12 +94,12 @@ The overall list of enhancements:
 
 This firmware adds the following to the stock Kodak 3.2.9 firmware:
 
-* Extends maximum available date to 2099 
+* Extends maximum available date to 2099
 * Permanently enables service mode (and adds "Save IF file" option to Imager menu) - this allows defective pixels remap
 
 ## Kodak DCS 14nx, SLR/n и SLR/c Firmwares
 
-Here you will find a custom build firmwares for the above Kodak cameras with modifications to fix or remove certain limitations. Installation procedure for all these is the same as for standard Kodak firmwares - it needs to be copied on card and updated twice from the camera menus. Firmware [sources are here](SLRs). 
+Here you will find a custom build firmwares for the above Kodak cameras with modifications to fix or remove certain limitations. Installation procedure for all these is the same as for standard Kodak firmwares - it needs to be copied on card and updated twice from the camera menus. Firmware [sources are here](SLRs).
 
 [Firmware 5.4.10 for Kodak DCS Pro 14n(x)](SLRs/PRO14N.bin)
 
